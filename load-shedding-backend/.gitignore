@@ -3,3 +3,5 @@ dist
 .env
 src/generated
 .vercel
+.env.*
+!.env.example
