@@ -68,6 +68,7 @@ let redisClient: ReturnType<typeof createClient> | null = null;
 export let cache: CacheStore = new MemoryStore();
 
 export const connectRedis = async () => {
+  if (redisClient) return; // already connected (serverless warm start)
   if (!config.redis_url) {
     console.log("⚠️  REDIS_URL not set: using in-memory cache (development only)");
     return;
