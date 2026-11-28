@@ -265,3 +265,53 @@ touch your own.
 `router.use(auth("ADMIN"))` guards the whole router at once. Blocking a user takes effect on their
 very next request (auth re-checks the DB). Dashboard stats run ~9 aggregate queries in parallel
 (`Promise.all`), two of them raw SQL (`AVG(resolvedAt - createdAt)`), and are cached 60 s.
+
+---
+
+## Step 7 — Bills and Stripe payments
+
+### Bills (`module/bill`)
+- **Tariff calculation** (business logic): residential uses progressive slabs
+  (first 75 kWh at ৳5.26, next 125 at ৳7.20, …), commercial/industrial a flat rate, then +5 % VAT.
+  `250 kWh → 394.50 + 900.00 + 379.50 = 1674.00 + 83.70 VAT = ৳1757.70`.
+  The breakdown is returned so a customer can check the maths.
+- `@@unique([customerId, billingMonth])` → billing the same month twice returns 409.
+- Customers only see their own bills (role-scoped `where`). Cron marks unpaid bills OVERDUE daily.
+
+### Payment flow (Stripe Checkout)
+
+```
+Customer                    Our API                                  Stripe
+   │ POST /payments/initiate   │                                        │
+   │ { billId } ──────────────▶│ amount read from DB (never the client) │
+   │                           │── checkout.sessions.create ───────────▶│
+   │                           │◀─────────────── session { id, url } ───│
+   │                           │ Payment row: PENDING, stripeSessionId  │
+   │◀── { checkoutUrl } ───────│                                        │
+   │── opens checkoutUrl, pays with test card 4242 4242 4242 4242 ─────▶│
+   │                           │◀── POST /payments/webhook (signed) ────│  (server → server)
+   │                           │ verify signature → markPaid()          │
+   │◀── redirect to /payments/verify?session_id=cs_… ───────────────────│  (browser)
+   │                           │── sessions.retrieve(id) ──────────────▶│ ask Stripe, don't trust URL
+   │                           │ markPaid() again → already processed   │
+```
+
+**Security & correctness decisions**
+1. **Amount comes from our DB.** A client could edit any amount it sends.
+2. **Webhook signature.** Stripe signs the raw bytes with `STRIPE_WEBHOOK_SECRET`. That's why the
+   webhook route is mounted with `express.raw()` *before* `express.json()` in `app.ts`.
+   A forged request → 400.
+3. **Idempotency.** The webhook and the redirect both call `markPaid()`, and Stripe may deliver the
+   same webhook more than once. `updateMany where { status: "PENDING" }` lets only the first caller
+   flip PENDING → PAID; later calls see `count = 0` and do nothing. `stripeSessionId @unique`
+   backs this up at the DB level.
+4. **Amount check.** `session.amount_total` must equal our stored amount, otherwise FAILED.
+5. **One live checkout per bill.** Initiating again expires the previous session.
+6. Bill + payment + notification + audit log are updated in **one transaction**.
+
+**How we tested without real keys:** we inserted a PENDING payment, then signed fake
+`checkout.session.completed` events with `stripe.webhooks.generateTestHeaderString()`:
+wrong secret → 400; valid → PAID; same event again → still one payment, bill PAID once.
+
+**To use real Stripe test mode** see the README "Stripe setup" section
+(`stripe listen --forward-to localhost:5000/api/v1/payments/webhook`).

@@ -23,9 +23,9 @@ const uniqueFields = (err: Prisma.PrismaClientKnownRequestError): string => {
   if (cause?.constraint?.fields?.length) return cause.constraint.fields.join(", ");
   const index = cause?.constraint?.index;
   if (index) {
-    // "zones_name_key" -> "name", "areas_feederId_name_key" -> "feederId_name"
+    // "zones_name_key" -> "name", "bills_customerId_billingMonth_key" -> "customerId + billingMonth"
     const withoutTable = cause.table ? index.replace(`${cause.table}_`, "") : index;
-    return withoutTable.replace(/_key$/, "");
+    return withoutTable.replace(/_key$/, "").replaceAll("_", " + ");
   }
   return "value";
 };

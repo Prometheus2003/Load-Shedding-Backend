@@ -2,9 +2,11 @@ import { Router } from "express";
 import { AdminRoutes } from "../module/admin/admin.route.js";
 import { AreaRoutes } from "../module/area/area.route.js";
 import { AuthRoutes } from "../module/auth/auth.route.js";
+import { BillRoutes } from "../module/bill/bill.route.js";
 import { FeederRoutes } from "../module/feeder/feeder.route.js";
 import { NotificationRoutes } from "../module/notification/notification.route.js";
 import { OutageRoutes } from "../module/outage/outage.route.js";
+import { PaymentRoutes } from "../module/payment/payment.route.js";
 import { ScheduleRoutes } from "../module/schedule/schedule.route.js";
 import { SubstationRoutes } from "../module/substation/substation.route.js";
 import { UserRoutes } from "../module/user/user.route.js";
@@ -22,6 +24,8 @@ const moduleRoutes: { path: string; route: Router }[] = [
   { path: "/areas", route: AreaRoutes },
   { path: "/schedules", route: ScheduleRoutes },
   { path: "/outages", route: OutageRoutes },
+  { path: "/bills", route: BillRoutes },
+  { path: "/payments", route: PaymentRoutes },
   { path: "/notifications", route: NotificationRoutes },
   { path: "/admin", route: AdminRoutes },
 ];

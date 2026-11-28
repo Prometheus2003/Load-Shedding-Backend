@@ -6,6 +6,7 @@ import { config } from "./config/index.js";
 import { globalErrorHandler } from "./middleware/globalErrorHandler.js";
 import { notFound } from "./middleware/notFound.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
+import { PaymentController } from "./module/payment/payment.controller.js";
 import router from "./routes/index.js";
 
 const app: Application = express();
@@ -22,9 +23,16 @@ app.use(
   }),
 );
 
+// ---- Stripe webhook ----
+// Mounted *before* express.json(): Stripe signs the exact bytes it sent, so the signature
+// check needs the raw, unparsed body. Once JSON-parsed, those bytes are gone.
+app.post(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "application/json" }),
+  PaymentController.webhook,
+);
+
 // ---- Body parsers ----
-// NOTE: the Stripe webhook route is mounted *before* express.json() because Stripe's
-// signature check needs the raw, unparsed body.
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
