@@ -4,7 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { invalidateGridCache } from "../../utils/gridCache.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, queryEnum, queryString } from "../../utils/pagination.js";
 import { feederLoadOf } from "../substation/substation.service.js";
 import type { TCreateFeeder, TUpdateFeeder } from "./feeder.interface.js";
 
@@ -47,22 +47,25 @@ const getAll = async (query: Record<string, unknown>) => {
   ]);
 
   const andConditions: Prisma.FeederWhereInput[] = [{ isDeleted: false }];
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { name: { contains: query.searchTerm, mode: "insensitive" } },
-        { code: { contains: query.searchTerm, mode: "insensitive" } },
+        { name: { contains: searchTerm, mode: "insensitive" } },
+        { code: { contains: searchTerm, mode: "insensitive" } },
       ],
     });
   }
-  if (typeof query.substationId === "string") {
-    andConditions.push({ substationId: query.substationId });
-  }
-  if (typeof query.zoneId === "string")
-    andConditions.push({ substation: { zoneId: query.zoneId } });
-  if (typeof query.priority === "string") {
-    andConditions.push({ priority: query.priority as FeederPriority });
-  }
+  const substationId = queryString(query.substationId);
+  if (substationId) andConditions.push({ substationId });
+  const zoneId = queryString(query.zoneId);
+  if (zoneId) andConditions.push({ substation: { zoneId } });
+  const priority = queryEnum<FeederPriority>(
+    query.priority,
+    ["CRITICAL", "HIGH", "NORMAL", "LOW"],
+    "priority",
+  );
+  if (priority) andConditions.push({ priority });
   const where: Prisma.FeederWhereInput = { AND: andConditions };
 
   const [data, total] = await prisma.$transaction([

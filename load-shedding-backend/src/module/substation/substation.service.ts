@@ -4,7 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { invalidateGridCache } from "../../utils/gridCache.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, queryString } from "../../utils/pagination.js";
 import type { TCreateSubstation, TUpdateSubstation } from "./substation.interface.js";
 
 const findActive = async (id: string) => {
@@ -56,15 +56,17 @@ const getAll = async (query: Record<string, unknown>) => {
   ]);
 
   const andConditions: Prisma.SubstationWhereInput[] = [{ isDeleted: false }];
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { name: { contains: query.searchTerm, mode: "insensitive" } },
-        { code: { contains: query.searchTerm, mode: "insensitive" } },
+        { name: { contains: searchTerm, mode: "insensitive" } },
+        { code: { contains: searchTerm, mode: "insensitive" } },
       ],
     });
   }
-  if (typeof query.zoneId === "string") andConditions.push({ zoneId: query.zoneId });
+  const zoneId = queryString(query.zoneId);
+  if (zoneId) andConditions.push({ zoneId });
   const where: Prisma.SubstationWhereInput = { AND: andConditions };
 
   const [data, total] = await prisma.$transaction([

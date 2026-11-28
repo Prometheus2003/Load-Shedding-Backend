@@ -10,7 +10,7 @@ import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { notifyUsers } from "../../utils/notify.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, queryEnum, queryString } from "../../utils/pagination.js";
 import {
   OPEN_OUTAGE_STATUSES,
   OUTAGE_TRANSITIONS,
@@ -169,22 +169,29 @@ const getAll = async (actor: TActor, query: Record<string, unknown>) => {
     { isDeleted: false },
     await scopeFor(actor),
   ];
-  if (typeof query.status === "string") {
-    andConditions.push({ status: query.status as OutageStatus });
-  }
-  if (typeof query.severity === "string") {
-    andConditions.push({ severity: query.severity as OutageSeverity });
-  }
-  if (typeof query.areaId === "string") andConditions.push({ areaId: query.areaId });
-  if (typeof query.zoneId === "string") {
-    andConditions.push({ area: { feeder: { substation: { zoneId: query.zoneId } } } });
-  }
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const status = queryEnum<OutageStatus>(
+    query.status,
+    ["REPORTED", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "CANCELLED", "REJECTED"],
+    "status",
+  );
+  if (status) andConditions.push({ status });
+  const severity = queryEnum<OutageSeverity>(
+    query.severity,
+    ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+    "severity",
+  );
+  if (severity) andConditions.push({ severity });
+  const areaId = queryString(query.areaId);
+  if (areaId) andConditions.push({ areaId });
+  const zoneId = queryString(query.zoneId);
+  if (zoneId) andConditions.push({ area: { feeder: { substation: { zoneId } } } });
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { title: { contains: query.searchTerm, mode: "insensitive" } },
-        { description: { contains: query.searchTerm, mode: "insensitive" } },
-        { area: { name: { contains: query.searchTerm, mode: "insensitive" } } },
+        { title: { contains: searchTerm, mode: "insensitive" } },
+        { description: { contains: searchTerm, mode: "insensitive" } },
+        { area: { name: { contains: searchTerm, mode: "insensitive" } } },
       ],
     });
   }

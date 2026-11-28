@@ -17,7 +17,8 @@ import type {
   TResetPasswordPayload,
 } from "./auth.interface.js";
 
-const googleRedirectUri = () => `${config.backend_url}/api/v1/auth/google/callback`;
+const googleRedirectUri = () =>
+  `${config.backend_url.replace(/\/+$/, "")}/api/v1/auth/google/callback`;
 
 const googleClient = () => {
   if (!config.google.client_id) {
@@ -187,7 +188,11 @@ const getGoogleAuthUrl = async () => {
 
 /** Finds the user by googleId or email, or creates a CUSTOMER account. */
 const loginWithGoogleIdToken = async (idToken: string) => {
-  const ticket = await googleClient().verifyIdToken({ idToken, audience: config.google.client_id });
+  const ticket = await googleClient()
+    .verifyIdToken({ idToken, audience: config.google.client_id })
+    .catch(() => {
+      throw new AppError(httpStatus.UNAUTHORIZED, "Invalid or expired Google ID token");
+    });
   const profile = ticket.getPayload();
   if (!profile?.email || !profile.email_verified) {
     throw new AppError(httpStatus.UNAUTHORIZED, "Google account email is not verified");
@@ -248,7 +253,11 @@ const handleGoogleCallback = async (code: string, state: string) => {
   }
   await cache.del(stateKey);
 
-  const { tokens } = await googleClient().getToken(code);
+  const { tokens } = await googleClient()
+    .getToken(code)
+    .catch(() => {
+      throw new AppError(httpStatus.UNAUTHORIZED, "Invalid or expired Google authorization code");
+    });
   if (!tokens.id_token)
     throw new AppError(httpStatus.UNAUTHORIZED, "Google did not return an id token");
   return loginWithGoogleIdToken(tokens.id_token);

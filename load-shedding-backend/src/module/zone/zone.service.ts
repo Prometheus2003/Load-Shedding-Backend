@@ -111,12 +111,21 @@ const update = async (actorId: string, id: string, payload: TUpdateZone) => {
 
 const softDelete = async (actorId: string, id: string) => {
   await findActive(id);
-  // Business rule: can't remove a zone that still has live substations under it
-  const children = await prisma.substation.count({ where: { zoneId: id, isDeleted: false } });
-  if (children) {
+  // Business rule: can't remove a zone that still has live substations or technicians under it
+  const [substations, technicians] = await Promise.all([
+    prisma.substation.count({ where: { zoneId: id, isDeleted: false } }),
+    prisma.technician.count({ where: { zoneId: id, isDeleted: false } }),
+  ]);
+  if (substations) {
     throw new AppError(
       httpStatus.CONFLICT,
-      `Zone still has ${children} active substation(s). Delete or move them first.`,
+      `Zone still has ${substations} active substation(s). Delete or move them first.`,
+    );
+  }
+  if (technicians) {
+    throw new AppError(
+      httpStatus.CONFLICT,
+      `Zone still has ${technicians} active technician(s). Reassign or remove them first.`,
     );
   }
   const zone = await prisma.zone.update({

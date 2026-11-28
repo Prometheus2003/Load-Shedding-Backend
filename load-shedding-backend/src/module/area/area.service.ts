@@ -5,7 +5,7 @@ import { remember } from "../../lib/redis.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { GRID_CACHE_PREFIX, invalidateGridCache } from "../../utils/gridCache.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, pick, queryString } from "../../utils/pagination.js";
 import type { TCreateArea, TUpdateArea } from "./area.interface.js";
 
 const findActive = async (id: string) => {
@@ -29,23 +29,33 @@ const create = async (actorId: string, payload: TCreateArea) => {
 
 /** Public + hit on every registration form → cached per unique query string for 5 minutes. */
 const getAll = (query: Record<string, unknown>) => {
-  const cacheKey = `${GRID_CACHE_PREFIX}areas:${JSON.stringify(query)}`;
+  const normalized = pick(query, [
+    "page",
+    "limit",
+    "sortBy",
+    "sortOrder",
+    "searchTerm",
+    "feederId",
+    "zoneId",
+  ]);
+  const cacheKey = `${GRID_CACHE_PREFIX}areas:${JSON.stringify(normalized)}`;
   return remember(cacheKey, 300, async () => {
     const { page, limit, skip, orderBy } = getPagination(query, ["name", "postCode", "createdAt"]);
 
     const andConditions: Prisma.AreaWhereInput[] = [{ isDeleted: false }];
-    if (typeof query.searchTerm === "string" && query.searchTerm) {
+    const searchTerm = queryString(query.searchTerm);
+    if (searchTerm) {
       andConditions.push({
         OR: [
-          { name: { contains: query.searchTerm, mode: "insensitive" } },
-          { postCode: { contains: query.searchTerm } },
+          { name: { contains: searchTerm, mode: "insensitive" } },
+          { postCode: { contains: searchTerm } },
         ],
       });
     }
-    if (typeof query.feederId === "string") andConditions.push({ feederId: query.feederId });
-    if (typeof query.zoneId === "string") {
-      andConditions.push({ feeder: { substation: { zoneId: query.zoneId } } });
-    }
+    const feederId = queryString(query.feederId);
+    if (feederId) andConditions.push({ feederId });
+    const zoneId = queryString(query.zoneId);
+    if (zoneId) andConditions.push({ feeder: { substation: { zoneId } } });
     const where: Prisma.AreaWhereInput = { AND: andConditions };
 
     const [data, total] = await prisma.$transaction([
