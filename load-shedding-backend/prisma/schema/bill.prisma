@@ -14,8 +14,8 @@ model Bill {
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
-  customer Customer  @relation(fields: [customerId], references: [id])
-  payments Payment[]
+  customer Customer @relation(fields: [customerId], references: [id])
+  payment  Payment?
 
   // One bill per customer per month
   @@unique([customerId, billingMonth])

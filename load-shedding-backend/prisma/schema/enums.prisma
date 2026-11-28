@@ -58,15 +58,11 @@ enum BillStatus {
 }
 
 enum PaymentStatus {
-  PENDING
+  UNPAID
   PAID
   FAILED
   CANCELLED
-}
-
-enum PaymentProvider {
-  BKASH
-  STRIPE
+  REFUNDED
 }
 
 enum NotificationType {
