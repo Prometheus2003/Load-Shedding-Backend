@@ -1,0 +1,17 @@
+model Substation {
+  id         String    @id @default(uuid())
+  name       String
+  code       String    @unique
+  capacityMw Float
+  zoneId     String
+  isDeleted  Boolean   @default(false)
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  zone    Zone     @relation(fields: [zoneId], references: [id])
+  feeders Feeder[]
+
+  @@index([zoneId])
+  @@map("substations")
+}

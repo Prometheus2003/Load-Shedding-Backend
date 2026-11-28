@@ -1,0 +1,28 @@
+model User {
+  id           String       @id @default(uuid())
+  name         String
+  email        String       @unique
+  password     String?
+  phone        String?
+  avatarUrl    String?
+  role         UserRole     @default(CUSTOMER)
+  status       UserStatus   @default(ACTIVE)
+  authProvider AuthProvider @default(CREDENTIALS)
+  googleId     String?      @unique
+  isVerified   Boolean      @default(false)
+  isDeleted    Boolean      @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  customer      Customer?
+  technician    Technician?
+  schedules     LoadSheddingSchedule[]
+  statusChanges OutageStatusHistory[]
+  payments      Payment[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([role, status])
+  @@map("users")
+}

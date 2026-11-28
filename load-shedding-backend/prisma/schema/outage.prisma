@@ -1,0 +1,46 @@
+model OutageReport {
+  id             String         @id @default(uuid())
+  title          String
+  description    String
+  imageUrl       String?
+  severity       OutageSeverity @default(MEDIUM)
+  status         OutageStatus   @default(REPORTED)
+  customerId     String
+  areaId         String
+  technicianId   String?
+  assignedAt     DateTime?
+  resolvedAt     DateTime?
+  resolutionNote String?
+  isDeleted      Boolean        @default(false)
+  deletedAt      DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  customer   Customer              @relation(fields: [customerId], references: [id])
+  area       Area                  @relation(fields: [areaId], references: [id])
+  technician Technician?           @relation(fields: [technicianId], references: [id])
+  history    OutageStatusHistory[]
+
+  @@index([status, severity])
+  @@index([areaId, status])
+  @@index([technicianId, status])
+  @@index([customerId])
+  @@map("outage_reports")
+}
+
+// Restoration tracking: one row per status change
+model OutageStatusHistory {
+  id          String        @id @default(uuid())
+  outageId    String
+  fromStatus  OutageStatus?
+  toStatus    OutageStatus
+  note        String?
+  changedById String
+  createdAt   DateTime      @default(now())
+
+  outage    OutageReport @relation(fields: [outageId], references: [id], onDelete: Cascade)
+  changedBy User         @relation(fields: [changedById], references: [id])
+
+  @@index([outageId])
+  @@map("outage_status_histories")
+}

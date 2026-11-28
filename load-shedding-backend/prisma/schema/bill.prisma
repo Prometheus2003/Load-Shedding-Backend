@@ -1,0 +1,24 @@
+model Bill {
+  id            String     @id @default(uuid())
+  customerId    String
+  // Format: YYYY-MM
+  billingMonth  String
+  unitsConsumed Int
+  ratePerUnit   Decimal    @db.Decimal(10, 2)
+  amount        Decimal    @db.Decimal(12, 2)
+  dueDate       DateTime
+  status        BillStatus @default(UNPAID)
+  paidAt        DateTime?
+  isDeleted     Boolean    @default(false)
+  deletedAt     DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  customer Customer  @relation(fields: [customerId], references: [id])
+  payments Payment[]
+
+  // One bill per customer per month
+  @@unique([customerId, billingMonth])
+  @@index([status, dueDate])
+  @@map("bills")
+}

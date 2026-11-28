@@ -1,0 +1,20 @@
+model Feeder {
+  id           String         @id @default(uuid())
+  name         String
+  code         String         @unique
+  // Typical load this feeder draws; the schedule generator sheds feeders until the deficit is covered
+  loadMw       Float
+  priority     FeederPriority @default(NORMAL)
+  substationId String
+  isDeleted    Boolean        @default(false)
+  deletedAt    DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  substation Substation             @relation(fields: [substationId], references: [id])
+  areas      Area[]
+  schedules  LoadSheddingSchedule[]
+
+  @@index([substationId, priority])
+  @@map("feeders")
+}

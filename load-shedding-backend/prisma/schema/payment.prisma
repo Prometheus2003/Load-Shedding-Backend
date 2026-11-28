@@ -1,0 +1,20 @@
+model Payment {
+  id              String        @id @default(uuid())
+  billId          String
+  userId          String
+  amount          Decimal       @db.Decimal(12, 2)
+  currency        String
+  status          PaymentStatus @default(PENDING)
+  stripeSessionId String        @unique
+  stripePaymentId String?
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  bill Bill @relation(fields: [billId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([billId, status])
+  @@index([userId])
+  @@map("payments")
+}
