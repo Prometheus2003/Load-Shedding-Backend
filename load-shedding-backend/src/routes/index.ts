@@ -1,6 +1,10 @@
 import { Router } from "express";
+import { AreaRoutes } from "../module/area/area.route.js";
 import { AuthRoutes } from "../module/auth/auth.route.js";
+import { FeederRoutes } from "../module/feeder/feeder.route.js";
+import { SubstationRoutes } from "../module/substation/substation.route.js";
 import { UserRoutes } from "../module/user/user.route.js";
+import { ZoneRoutes } from "../module/zone/zone.route.js";
 
 const router = Router();
 
@@ -8,6 +12,10 @@ const router = Router();
 const moduleRoutes: { path: string; route: Router }[] = [
   { path: "/auth", route: AuthRoutes },
   { path: "/users", route: UserRoutes },
+  { path: "/zones", route: ZoneRoutes },
+  { path: "/substations", route: SubstationRoutes },
+  { path: "/feeders", route: FeederRoutes },
+  { path: "/areas", route: AreaRoutes },
 ];
 
 for (const { path, route } of moduleRoutes) router.use(path, route);
