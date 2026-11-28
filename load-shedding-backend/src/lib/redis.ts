@@ -12,6 +12,8 @@ interface CacheStore {
   set(key: string, value: string, ttlSeconds?: number): Promise<void>;
   del(key: string): Promise<void>;
   delByPrefix(prefix: string): Promise<void>;
+  /** Seconds until the key expires, like Redis TTL: -2 = missing, -1 = no expiry. */
+  ttl(key: string): Promise<number>;
 }
 
 class MemoryStore implements CacheStore {
@@ -38,6 +40,12 @@ class MemoryStore implements CacheStore {
   async delByPrefix(prefix: string) {
     for (const key of this.store.keys()) if (key.startsWith(prefix)) this.store.delete(key);
   }
+
+  async ttl(key: string) {
+    if ((await this.get(key)) === null) return -2;
+    const { expiresAt } = this.store.get(key)!;
+    return expiresAt ? Math.floor((expiresAt - Date.now()) / 1000) : -1;
+  }
 }
 
 class RedisStore implements CacheStore {
@@ -61,6 +69,10 @@ class RedisStore implements CacheStore {
     for await (const keys of this.client.scanIterator({ MATCH: `${prefix}*`, COUNT: 100 })) {
       if (keys.length) await this.client.del(keys);
     }
+  }
+
+  async ttl(key: string) {
+    return this.client.ttl(key);
   }
 }
 

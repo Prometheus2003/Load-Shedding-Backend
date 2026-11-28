@@ -38,12 +38,11 @@ export const config = {
     password: env("BKASH_PASSWORD"),
     app_key: env("BKASH_APP_KEY"),
     app_secret: env("BKASH_APP_SECRET"),
-  },
-
-  stripe: {
-    secret_key: env("STRIPE_SECRET_KEY"),
-    webhook_secret: env("STRIPE_WEBHOOK_SECRET"),
-    currency: env("STRIPE_CURRENCY", "bdt"),
+    // bKash redirects the browser to <callback_url>/bills/payment/callback
+    callback_url: env(
+      "BKASH_CALLBACK_URL",
+      `${env("BACKEND_URL", "http://localhost:5000")}/api/v1`,
+    ),
   },
 
   cloudinary: {
