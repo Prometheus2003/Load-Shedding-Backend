@@ -5,17 +5,43 @@ import { sendResponse } from "../../utils/sendResponse.js";
 import { PaymentServices } from "./payment.service.js";
 
 const initiate = catchAsync(async (req, res) => {
-  const result = await PaymentServices.initiate(req.user!.userId, req.body.billId);
+  const result = await PaymentServices.initiate(
+    req.user!.userId,
+    req.body.billId,
+    req.body.provider,
+  );
   sendResponse(res, {
     statusCode: httpStatus.CREATED,
-    message: "Checkout session created. Open checkoutUrl to pay.",
+    message: `${result.provider} checkout created. Open checkoutUrl to pay.`,
     data: result,
   });
 });
 
-/** Stripe → us. Must answer 2xx quickly or Stripe retries. req.body is a raw Buffer here. */
-const webhook = catchAsync(async (req, res) => {
-  const result = await PaymentServices.handleWebhook(
+/** bKash → customer's browser → here. */
+const bkashCallback = catchAsync(async (req, res) => {
+  const { paymentID, status } = req.query;
+  if (typeof paymentID !== "string" || typeof status !== "string") {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "paymentID and status query parameters are required",
+    );
+  }
+  const result = await PaymentServices.bkashCallback(paymentID, status);
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    message:
+      result.status === "PAID"
+        ? "Payment successful"
+        : result.status === "CANCELLED"
+          ? "Payment cancelled"
+          : "Payment failed",
+    data: result,
+  });
+});
+
+/** Stripe → us (server to server). Must answer 2xx quickly. req.body is a raw Buffer here. */
+const stripeWebhook = catchAsync(async (req, res) => {
+  const result = await PaymentServices.handleStripeWebhook(
     req.body as Buffer,
     req.headers["stripe-signature"] as string | undefined,
   );
@@ -29,8 +55,8 @@ const sessionIdFrom = (value: unknown) => {
   return value;
 };
 
-const verify = catchAsync(async (req, res) => {
-  const result = await PaymentServices.verify(sessionIdFrom(req.query.session_id));
+const stripeVerify = catchAsync(async (req, res) => {
+  const result = await PaymentServices.stripeVerify(sessionIdFrom(req.query.session_id));
   sendResponse(res, {
     statusCode: httpStatus.OK,
     message: result.status === "PAID" ? "Payment successful" : "Payment pending",
@@ -38,9 +64,18 @@ const verify = catchAsync(async (req, res) => {
   });
 });
 
-const cancel = catchAsync(async (req, res) => {
-  const result = await PaymentServices.cancel(sessionIdFrom(req.query.session_id));
+const stripeCancel = catchAsync(async (req, res) => {
+  const result = await PaymentServices.stripeCancel(sessionIdFrom(req.query.session_id));
   sendResponse(res, { statusCode: httpStatus.OK, message: "Payment cancelled", data: result });
+});
+
+const verifyWithGateway = catchAsync(async (req, res) => {
+  const result = await PaymentServices.verifyWithGateway(req.user!, req.params.id as string);
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    message: result.changed ? "Payment confirmed by the gateway" : "Payment status unchanged",
+    data: result,
+  });
 });
 
 const getAll = catchAsync(async (req, res) => {
@@ -53,4 +88,13 @@ const getById = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, message: "Payment retrieved", data: result });
 });
 
-export const PaymentController = { initiate, webhook, verify, cancel, getAll, getById };
+export const PaymentController = {
+  initiate,
+  bkashCallback,
+  stripeWebhook,
+  stripeVerify,
+  stripeCancel,
+  verifyWithGateway,
+  getAll,
+  getById,
+};

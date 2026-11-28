@@ -29,7 +29,7 @@ app.use(
 app.post(
   "/api/v1/payments/webhook",
   express.raw({ type: "application/json" }),
-  PaymentController.webhook,
+  PaymentController.stripeWebhook,
 );
 
 // ---- Body parsers ----
