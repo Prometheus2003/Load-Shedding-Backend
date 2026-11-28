@@ -369,3 +369,68 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 - *Why soft delete?* Bills/outages/history keep valid references; mistakes are recoverable; audit trail survives.
 - *What is cached and how is it invalidated?* Grid tree, area list, per-feeder schedules, dashboard stats;
   deleted on the corresponding write (cache-aside).
+
+---
+
+## Step 10 — bKash payment (Tokenized Checkout)
+
+bKash became the **default** gateway (`provider: "BKASH"`); Stripe stays as an optional card gateway.
+
+### 10.1 Making the database gateway-neutral
+`stripeSessionId` / `stripePaymentId` became `gatewayRef` / `transactionId`, plus a `provider` enum and a
+`gatewayResponse` JSON column (raw bKash/Stripe payload, kept for disputes).
+`prisma migrate dev` would have **dropped and re-added** the renamed columns (data loss), so the migration
+was written by hand with `ALTER TABLE … RENAME COLUMN` and applied with `prisma migrate deploy`;
+`prisma migrate diff` then reported an empty diff (schema and DB in sync), and the old payment row survived.
+
+> 💡 **Lesson:** always read a generated migration before applying it. Renames look like drop + create to Prisma.
+
+### 10.2 The bKash client (`src/lib/bkash.ts`)
+
+| Call | Purpose |
+|---|---|
+| `token/grant` | app key/secret + username/password → `id_token` (1 h) + `refresh_token` |
+| `token/refresh` | new `id_token` without the password |
+| `create` | amount, invoice, `callbackURL` → `paymentID` + `bkashURL` (customer pays there) |
+| `execute` | after the callback: actually moves the money → `trxID`, `transactionStatus: "Completed"` |
+| `payment/status` | "what happened to this payment?" — used when execute is unclear |
+
+- The `id_token` is **cached in Redis for 55 minutes**: one grant per hour instead of one per payment.
+- bKash's `Authorization` header is the **raw token**, not `Bearer <token>` (a classic integration bug).
+- Every response has `statusCode`; only `"0000"` is success. Anything else → 502 with bKash's message.
+
+### 10.3 The flow
+
+```
+Customer            Our API                                   bKash
+  │ POST /payments/initiate {billId}                              │
+  │ ───────────────▶ amount from DB ── create ──────────────────▶ │
+  │                  Payment PENDING (gatewayRef = paymentID) ◀── │ paymentID, bkashURL
+  │ ◀── checkoutUrl ─┤                                            │
+  │ ── opens bkashURL, enters wallet + OTP + PIN ───────────────▶ │
+  │ ◀──── redirect: /payments/bkash/callback?paymentID&status=success
+  │ ───────────────▶ status in URL is only a HINT                 │
+  │                  execute(paymentID) ────────────────────────▶ │
+  │                  unclear? → query(paymentID) ───────────────▶ │
+  │                  transactionStatus === "Completed"            │
+  │                  → settle(): payment PAID + bill PAID + notify + audit (1 transaction)
+```
+
+**Why the URL can't be trusted:** anyone can type `/callback?paymentID=…&status=success`. We tested exactly
+that: the bill stayed UNPAID because bKash's own answer said the payment didn't exist.
+
+**Why the query fallback:** execute can time out *after* the money moved, or return "already executed"
+when the callback is refreshed. bKash's rule is: when unsure, query and trust `transactionStatus`.
+
+**Manual re-check:** `POST /payments/:id/verify` queries the gateway for a PENDING payment — rescues
+payments whose callback never arrived (customer closed the tab).
+
+**One `settle()` for every gateway** — webhook, redirect, callback or manual verify all end there.
+`updateMany where { status: "PENDING" }` lets only the first caller win, so no payment is counted twice.
+
+### What we verified
+- Sandbox token grant ✅ · validation (`provider` must be BKASH/STRIPE) ✅
+- Callback `cancel` → CANCELLED, `failure` → FAILED, repeat callback → status unchanged ✅
+- Forged `success` → bill stays UNPAID ✅ · Stripe webhook still settles after the refactor ✅
+- ⚠️ **Not yet verified:** a complete sandbox payment. The shared public sandbox account rejects every
+  callback URL (`2049 Invalid Merchant Callback URL`), so you need your own sandbox credentials from bKash.
