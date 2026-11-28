@@ -6,7 +6,6 @@ import { config } from "./config/index.js";
 import { globalErrorHandler } from "./middleware/globalErrorHandler.js";
 import { notFound } from "./middleware/notFound.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
-import { PaymentController } from "./module/payment/payment.controller.js";
 import router from "./routes/index.js";
 
 const app: Application = express();
@@ -21,15 +20,6 @@ app.use(
     origin: config.client_url.split(",").map((o) => o.trim()),
     credentials: true, // allow cookies to be sent cross-origin
   }),
-);
-
-// ---- Stripe webhook ----
-// Mounted *before* express.json(): Stripe signs the exact bytes it sent, so the signature
-// check needs the raw, unparsed body. Once JSON-parsed, those bytes are gone.
-app.post(
-  "/api/v1/payments/webhook",
-  express.raw({ type: "application/json" }),
-  PaymentController.stripeWebhook,
 );
 
 // ---- Body parsers ----

@@ -6,18 +6,17 @@ import { PaymentValidation as V } from "./payment.validation.js";
 
 const router = Router();
 
-// NOTE: POST /payments/webhook (Stripe) is mounted in app.ts with express.raw(), before express.json()
+// Paying a bill: POST /bills/:id/pay  →  bKash  →  GET /bills/payment/callback
 
-router.post("/initiate", auth("CUSTOMER"), validateRequest(V.initiate), PaymentController.initiate);
-
-// Gateway redirects arrive from the customer's browser without a Bearer token,
-// so they are public — the service confirms everything with the gateway server-to-server.
-router.get("/bkash/callback", PaymentController.bkashCallback);
-router.get("/verify", PaymentController.stripeVerify);
-router.get("/cancel", PaymentController.stripeCancel);
-
-router.get("/", auth("ADMIN", "CUSTOMER"), PaymentController.getAll);
-router.get("/:id", auth("ADMIN", "CUSTOMER"), PaymentController.getById);
-router.post("/:id/verify", auth("ADMIN", "CUSTOMER"), PaymentController.verifyWithGateway);
+router.get("/my-payments", auth("CUSTOMER"), PaymentController.getMyPayments);
+router.get("/all-payments", auth("ADMIN"), PaymentController.getAllPayments);
+router.get("/:paymentId", auth("CUSTOMER", "ADMIN"), PaymentController.getSinglePayment);
+router.post("/:paymentId/verify", auth("CUSTOMER", "ADMIN"), PaymentController.verifyPayment);
+router.post(
+  "/:paymentId/refund",
+  auth("ADMIN"),
+  validateRequest(V.refund),
+  PaymentController.refundPayment,
+);
 
 export const PaymentRoutes = router;
