@@ -104,9 +104,9 @@ payment per bill, unique bKash paymentID). ERD in [`docs/LEARNING_GUIDE.md`](doc
 - **Audit log** for every critical action; **notifications** to affected customers/technicians.
 - Rate limiting (stricter on auth), helmet, CORS, httpOnly cookies + Bearer tokens.
 
-## API endpoints (74)
+## API endpoints (76)
 
-Base URL: `/api/v1` · 🔓 public · 🔐 any logged-in user · 👑 admin · 🔧 technician · 👤 customer
+Base URL: `/api/v1` (`GET /` health check · `GET /api/v1` API index) · 🔓 public · 🔐 any logged-in user · 👑 admin · 🔧 technician · 👤 customer
 
 <details><summary><b>Auth (12)</b></summary>
 
@@ -153,7 +153,7 @@ List query params: `searchTerm`, `page`, `limit`, `sortBy`, `sortOrder`, plus fi
 (`zoneId`, `substationId`, `feederId`, `priority`).
 </details>
 
-<details><summary><b>Schedules (8)</b></summary>
+<details><summary><b>Schedules (9)</b></summary>
 
 | Method | Path | Access |
 |---|---|---|
@@ -165,6 +165,7 @@ List query params: `searchTerm`, `page`, `limit`, `sortBy`, `sortOrder`, plus fi
 | GET | `/schedules/:id` | 🔐 |
 | PATCH | `/schedules/:id` (reschedule) | 👑 |
 | PATCH | `/schedules/:id/cancel` | 👑 |
+| DELETE | `/schedules/:id` (soft delete closed) | 👑 |
 </details>
 
 <details><summary><b>Outages (8)</b></summary>
@@ -264,8 +265,7 @@ Implemented like the PH Healthcare reference project (`src/lib/bkash.ts`, `modul
 3. Add every variable from `.env.example` (with `NODE_ENV=production`, `BACKEND_URL=https://<project>.vercel.app`).
 4. Deploy. `vercel.json` routes every request to `api/index.ts` (the Express app).
 
-> On Vercel there is no long-running process, so `node-cron` doesn't run; schedule statuses are also
-> synced on every schedule read, so the API stays correct.
+> On Vercel there is no long-running process, so `node-cron` doesn't run; schedule statuses (`syncStatuses`) and overdue bills (`syncOverdueBills`) are also synced on reads and dashboard queries, so the API stays accurate.
 
 ---
 

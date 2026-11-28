@@ -24,7 +24,7 @@ Read it alongside the git history (`git log --oneline`) — each step maps to on
 ```bash
 npm run dev          # tsx watch src/server.ts  (auto-restart on save)
 npm run db:migrate   # create + apply a migration from the schema
-npm run db:seed      # run src/utils/seed.ts
+npm run db:seed      # run src/utils/seedDemo.ts
 npm run typecheck    # tsc, no output, only errors
 npm run lint         # biome check
 npm run build        # prisma generate && tsup -> dist/
@@ -79,7 +79,7 @@ erDiagram
    still points at real rows, and an admin mistake can be undone.
 4. **Constraints do business rules for free**:
    - `@@unique([customerId, billingMonth])` → a customer can never be billed twice for a month.
-   - `Payment.stripeSessionId @unique` → a Stripe webhook delivered twice cannot create two payments.
+   - `Payment.bkashPaymentId @unique`, `Payment.merchantInvoiceNumber @unique`, and `Payment.billId @unique` → one payment row per bill and a callback delivered twice cannot create duplicate payments.
    - `Area @@unique([feederId, name])` → no duplicate area names on one feeder.
 5. **Indexes** match the queries we will run, e.g. `@@index([feederId, startTime, endTime])` is exactly
    the lookup used by schedule *conflict detection*.
@@ -105,7 +105,7 @@ src/
 ├── app.ts             # helmet, cors, parsers, /api/v1 router, notFound, error handler
 ├── config/index.ts    # the ONLY place that reads process.env
 ├── lib/               # one shared instance of each external client
-│   ├── prisma.ts  redis.ts  mailer.ts  cloudinary.ts  multer.ts  stripe.ts
+│   ├── prisma.ts  redis.ts  mailer.ts  cloudinary.ts  multer.ts  bkash.ts  cron.ts
 ├── middleware/
 │   ├── auth.ts  validateRequest.ts  globalErrorHandler.ts  notFound.ts  rateLimiter.ts
 ├── utils/
@@ -140,7 +140,27 @@ Request
   real Redis; without it, an in-memory Map with TTLs — so the project runs on any laptop.
   `remember(key, ttl, fn)` = "return cached value, or compute + cache it" (read-through cache).
 - **Rate limiting**: 300 req / 15 min for the API, 20 / 15 min for login/register/OTP endpoints.
-- **Graceful shutdown**: on a crash we close the server and the DB pool instead of dying mid-request.
+- **Graceful shutdown**: on a crash we close the server and the DB pool instead of dying mid-request (`SIGTERM`/`SIGINT` exit cleanly with code `0`).
+
+---
+
+## Step 4 — Authentication & Users (`module/auth`, `module/user`)
+
+### Email/Password + OTP flow
+1. **`POST /auth/register`**: creates `User` + `Customer` profile inside a single `prisma.$transaction` (if the meter number is already taken, the `User` row rolls back too), then generates a cryptographically random 6-digit OTP (`crypto.randomInt`) stored in Redis for 5 minutes and emailed via `src/templates/otp.ejs`.
+2. **`POST /auth/verify-email`**: checks the OTP (max 5 failed attempts before burning the code), flips `isVerified = true`, and returns `accessToken` + `refreshToken` (both in JSON for Bearer clients and in `httpOnly` cookies for browsers).
+3. **`POST /auth/login`**: compares bcrypt hash, uses one generic `"Invalid email or password"` error to prevent account enumeration, blocks unverified/blocked accounts, and issues JWTs.
+4. **`POST /auth/refresh-token`**: verifies the refresh token, reloads the user from PostgreSQL (so role changes or blocks apply), and rotates both tokens.
+5. **`POST /auth/forgot-password` & `/reset-password`**: same OTP mechanism, returning a neutral success message on unknown emails so attackers cannot enumerate accounts.
+
+### Google OAuth 2.0 (GCP)
+- **Browser flow**: `GET /auth/google` stores a random CSRF `state` token in Redis (10 min TTL) and redirects to Google; `GET /auth/google/callback` validates and consumes `state`, exchanges `code` for an `id_token`, links/creates the `User`, and returns `needsProfileCompletion: true` if a new Google customer still needs to submit meter number and area via `POST /users/me/customer-profile`.
+- **SPA / Mobile flow**: `POST /auth/google` accepts a Google `idToken` directly and runs the same verification.
+
+### User profile (`module/user`)
+- `GET /users/me`: uses `userPublicSelect` so `password` never leaves the database, plus nested area → feeder → substation → zone (for customers) or zone + availability (for technicians).
+- `PATCH /users/me`: supports multipart avatar upload (Multer memoryStorage → Cloudinary) + JSON profile fields inside `data`.
+- `PATCH /users/me/availability`: technicians toggle whether they can receive new outage jobs.
 
 ---
 
@@ -324,7 +344,7 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 
 ## Step 8 — Seed data, build and deployment
 
-- `src/utils/seedDemo.ts` (`npm run db:seed`) creates 3 zones' worth of grid, 3 technicians, 3 customers
+- `src/utils/seedDemo.ts` (`npm run db:seed`) creates 2 zones (3 substations, 8 feeders, 12 areas), 3 technicians, 3 customers
   and 2 months of bills. Every insert is an **upsert by a unique key**, so the seed is safe to re-run
   (we ran it twice — same row counts). Demo records use `DEMO-` meter/employee ids so they can never
   clash with real data (our first run hit a `P2002` on `technicians_employeeId_key` for exactly this reason).
@@ -336,10 +356,10 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 
 ## Step 9 — Documentation & delivery
 
-- `docs/postman_collection.json` — 84 requests in folders. The 3 login requests store
+- `docs/postman_collection.json` — 89 requests in folders (including `GET /api/v1` overview and `DELETE /schedules/:id`). The 3 login requests store
   `adminToken / technicianToken / customerToken`; create requests store the new ids for later requests.
   Includes deliberate failure demos (validation 400, 401, 403, 404, 409 overlap, capacity exceeded).
-- `README.md` — problem, roles matrix, architecture, endpoint table, setup, Stripe/Google/Vercel guides,
+- `README.md` — problem, roles matrix, architecture, endpoint table, setup, bKash/Google/Vercel guides,
   submission block.
 
 ---

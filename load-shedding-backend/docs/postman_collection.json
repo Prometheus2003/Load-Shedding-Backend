@@ -80,6 +80,24 @@
   ],
   "item": [
     {
+      "name": "Health & Overview",
+      "item": [
+        {
+          "name": "API v1 overview",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}",
+              "host": [
+                "{{baseUrl}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Auth",
       "description": "Register (customers), OTP email verification, login, tokens, passwords, Google (GCP) login.",
       "item": [
@@ -1818,6 +1836,33 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reason\": \"Supply restored\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete closed schedule (soft)",
+          "request": {
+            "method": "DELETE",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/schedules/{{scheduleId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "schedules",
+                "{{scheduleId}}"
+              ]
             }
           }
         },
