@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import app from "./app.js";
 import { config } from "./config/index.js";
+import { startCronJobs } from "./lib/cron.js";
 import { connectMailer } from "./lib/mailer.js";
 import { prisma } from "./lib/prisma.js";
 import { connectRedis } from "./lib/redis.js";
@@ -15,6 +16,7 @@ const bootstrap = async () => {
   await connectRedis();
   await connectMailer().catch((e) => console.error("Mailer not ready:", e.message));
   await seedSuperAdmin();
+  await startCronJobs();
 
   server = app.listen(config.port, () => {
     console.log(`🚀 Server running on http://localhost:${config.port}`);
