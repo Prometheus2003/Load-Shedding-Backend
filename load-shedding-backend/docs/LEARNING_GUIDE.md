@@ -315,3 +315,57 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 
 **To use real Stripe test mode** see the README "Stripe setup" section
 (`stripe listen --forward-to localhost:5000/api/v1/payments/webhook`).
+
+---
+
+## Step 8 — Seed data, build and deployment
+
+- `src/utils/seedDemo.ts` (`npm run db:seed`) creates 3 zones' worth of grid, 3 technicians, 3 customers
+  and 2 months of bills. Every insert is an **upsert by a unique key**, so the seed is safe to re-run
+  (we ran it twice — same row counts). Demo records use `DEMO-` meter/employee ids so they can never
+  clash with real data (our first run hit a `P2002` on `technicians_employeeId_key` for exactly this reason).
+- `seedSuperAdmin()` also runs on every boot, so the admin login always exists on a fresh database.
+- **Two ways to run in production**
+  - Render / VPS: `npm run build` (tsup bundles `src/server.ts` → `dist/server.js`) then `npm start`.
+  - Vercel: `api/index.ts` exports the Express app as a serverless function; `vercel.json` rewrites
+    every path to it and ships `src/templates/**` with it. Top-level `await` connects Redis/mailer once per cold start.
+
+## Step 9 — Documentation & delivery
+
+- `docs/postman_collection.json` — 84 requests in folders. The 3 login requests store
+  `adminToken / technicianToken / customerToken`; create requests store the new ids for later requests.
+  Includes deliberate failure demos (validation 400, 401, 403, 404, 409 overlap, capacity exceeded).
+- `README.md` — problem, roles matrix, architecture, endpoint table, setup, Stripe/Google/Vercel guides,
+  submission block.
+
+---
+
+## Your checklist (things only you can do)
+
+1. **Stripe test keys** → `.env` (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`), then run a real test payment.
+2. **Google OAuth client** in GCP → `GOOGLE_CLIENT_ID/SECRET`, try `/api/v1/auth/google` in a browser.
+3. Optional but recommended: **Cloudinary** keys (avatar/outage images), **SMTP** (Gmail app password) so
+   OTPs arrive by email in production, **Upstash Redis** URL.
+4. **Deploy**: Neon Postgres + Vercel (see README). Run `prisma migrate deploy` + seed against prod.
+5. **Postman**: import the collection, set `baseUrl` to the live URL, *Publish* the docs → paste the link.
+6. **Record the 5–10 min video** (suggested order):
+   1. Problem + architecture (Route → auth → validate → controller → service → Prisma) — 1 min
+   2. Login as each role; show a 403 (customer → `/admin/users`) — 1.5 min
+   3. CRUD on feeders/areas with search + pagination, soft delete 409 rule — 1.5 min
+   4. Validation error (register with bad email) + 404 + 401 — 1 min
+   5. Schedule overlap 409 → `generate` with `dryRun` (explain the fairness algorithm) — 1.5 min
+   6. Outage flow customer → admin auto-assign → technician resolve → history — 1.5 min
+   7. Payment: initiate → checkout page → 4242 card → verify → bill PAID — 1.5 min
+   8. Technical challenge: the `FOR UPDATE` lock for double-booking, or idempotent Stripe settlement — 1 min
+
+## Questions an examiner may ask you (and short answers)
+
+- *Why a refresh token?* Short-lived access tokens limit damage if stolen; the refresh token (httpOnly
+  cookie) gets a new one without re-login.
+- *Why re-load the user in `auth()`?* So blocking or deleting a user takes effect immediately, not when their JWT expires.
+- *How do you stop double-booking a feeder?* Row lock (`SELECT … FOR UPDATE`) inside a transaction, then the overlap check.
+- *How do you stop double-charging?* Amount from DB, signed webhook, `updateMany where status = PENDING`
+  (only first caller wins), `stripeSessionId` unique.
+- *Why soft delete?* Bills/outages/history keep valid references; mistakes are recoverable; audit trail survives.
+- *What is cached and how is it invalidated?* Grid tree, area list, per-feeder schedules, dashboard stats;
+  deleted on the corresponding write (cache-aside).
