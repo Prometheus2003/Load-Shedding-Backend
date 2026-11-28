@@ -59,6 +59,11 @@ const cancel = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, message: "Schedule cancelled", data: result });
 });
 
+const softDelete = catchAsync(async (req, res) => {
+  const result = await ScheduleServices.softDelete(req.user!.userId, req.params.id as string);
+  sendResponse(res, { statusCode: httpStatus.OK, message: "Schedule deleted", data: result });
+});
+
 export const ScheduleController = {
   create,
   generate,
@@ -68,4 +73,5 @@ export const ScheduleController = {
   getById,
   reschedule,
   cancel,
+  softDelete,
 };

@@ -16,5 +16,6 @@ router.post("/", auth("ADMIN"), validateRequest(V.create), ScheduleController.cr
 router.get("/:id", auth(), ScheduleController.getById);
 router.patch("/:id", auth("ADMIN"), validateRequest(V.reschedule), ScheduleController.reschedule);
 router.patch("/:id/cancel", auth("ADMIN"), validateRequest(V.cancel), ScheduleController.cancel);
+router.delete("/:id", auth("ADMIN"), ScheduleController.softDelete);
 
 export const ScheduleRoutes = router;

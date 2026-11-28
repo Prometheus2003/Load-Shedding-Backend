@@ -1,11 +1,18 @@
 import httpStatus from "http-status";
 import type { Prisma, ScheduleStatus } from "../../generated/prisma/client.js";
+import { sendEmail } from "../../lib/mailer.js";
 import { prisma } from "../../lib/prisma.js";
 import { cache, remember } from "../../lib/redis.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { notifyUsers } from "../../utils/notify.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import {
+  buildMeta,
+  getPagination,
+  queryDate,
+  queryEnum,
+  queryString,
+} from "../../utils/pagination.js";
 import type {
   TCreateSchedule,
   TGenerateSchedule,
@@ -97,6 +104,30 @@ const syncStatuses = async () => {
   return { activated: activated.count, completed: completed.count };
 };
 
+/** Best-effort email notice using `src/templates/schedule.ejs` (never blocks or rolls back creation). */
+const emailFeederCustomers = async (
+  feederId: string,
+  startTime: Date,
+  endTime: Date,
+  reason: string,
+) => {
+  const customers = await prisma.customer.findMany({
+    where: { isDeleted: false, area: { feederId, isDeleted: false } },
+    select: { area: { select: { name: true } }, user: { select: { name: true, email: true } } },
+  });
+  await Promise.allSettled(
+    customers.map((c) =>
+      sendEmail(c.user.email, `Planned load shedding — ${c.area.name}`, "schedule", {
+        name: c.user.name,
+        area: c.area.name,
+        start: fmt(startTime),
+        end: fmt(endTime),
+        reason,
+      }),
+    ),
+  );
+};
+
 // ------------------------------------------------------------------ create / generate
 
 const create = async (actorId: string, payload: TCreateSchedule) => {
@@ -138,6 +169,9 @@ const create = async (actorId: string, payload: TCreateSchedule) => {
   });
 
   await cache.del(feederCacheKey(feederId));
+  await emailFeederCustomers(feederId, startTime, endTime, reason).catch((e) =>
+    console.error("Schedule email failed:", e.message),
+  );
   return schedule;
 };
 
@@ -270,9 +304,11 @@ const generate = async (actorId: string, payload: TGenerateSchedule) => {
 
   if (dryRun) return { saved: false, slots: plan };
 
-  // Save the whole plan atomically: all slots or none
+  // Save the whole plan atomically: all slots or none.
+  // Lock feeders in sorted ID order so concurrent transactions can never deadlock.
+  const sortedFeederIds = [...feederIds].sort();
   const created = await prisma.$transaction(async (tx) => {
-    for (const id of feederIds) await lockFeeder(tx, id);
+    for (const id of sortedFeederIds) await lockFeeder(tx, id);
     const rows = [];
     for (const slot of plan) {
       for (const f of slot.feeders) {
@@ -327,25 +363,29 @@ const getAll = async (query: Record<string, unknown>) => {
   );
 
   const andConditions: Prisma.LoadSheddingScheduleWhereInput[] = [{ isDeleted: false }];
-  if (typeof query.status === "string") {
-    andConditions.push({ status: query.status as ScheduleStatus });
-  }
-  if (typeof query.feederId === "string") andConditions.push({ feederId: query.feederId });
-  if (typeof query.substationId === "string") {
-    andConditions.push({ feeder: { substationId: query.substationId } });
-  }
-  if (typeof query.zoneId === "string") {
-    andConditions.push({ feeder: { substation: { zoneId: query.zoneId } } });
-  }
-  if (typeof query.from === "string")
-    andConditions.push({ endTime: { gte: new Date(query.from) } });
-  if (typeof query.to === "string") andConditions.push({ startTime: { lte: new Date(query.to) } });
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const status = queryEnum<ScheduleStatus>(
+    query.status,
+    ["SCHEDULED", "ACTIVE", "COMPLETED", "CANCELLED"],
+    "status",
+  );
+  if (status) andConditions.push({ status });
+  const feederId = queryString(query.feederId);
+  if (feederId) andConditions.push({ feederId });
+  const substationId = queryString(query.substationId);
+  if (substationId) andConditions.push({ feeder: { substationId } });
+  const zoneId = queryString(query.zoneId);
+  if (zoneId) andConditions.push({ feeder: { substation: { zoneId } } });
+  const from = queryDate(query.from, "from");
+  if (from) andConditions.push({ endTime: { gte: from } });
+  const to = queryDate(query.to, "to");
+  if (to) andConditions.push({ startTime: { lte: to } });
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { reason: { contains: query.searchTerm, mode: "insensitive" } },
-        { feeder: { name: { contains: query.searchTerm, mode: "insensitive" } } },
-        { feeder: { code: { contains: query.searchTerm, mode: "insensitive" } } },
+        { reason: { contains: searchTerm, mode: "insensitive" } },
+        { feeder: { name: { contains: searchTerm, mode: "insensitive" } } },
+        { feeder: { code: { contains: searchTerm, mode: "insensitive" } } },
       ],
     });
   }
@@ -511,6 +551,30 @@ const cancel = async (actorId: string, id: string, reason?: string) => {
   return updated;
 };
 
+const softDelete = async (actorId: string, id: string) => {
+  await syncStatuses();
+  const existing = await prisma.loadSheddingSchedule.findFirst({ where: { id, isDeleted: false } });
+  if (!existing) throw new AppError(httpStatus.NOT_FOUND, "Schedule not found");
+  if (OPEN_STATUSES.includes(existing.status)) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      `Cancel or complete a ${existing.status} schedule before deleting it`,
+    );
+  }
+  const deleted = await prisma.loadSheddingSchedule.update({
+    where: { id },
+    data: { isDeleted: true, deletedAt: new Date() },
+  });
+  await writeAudit({
+    actorId,
+    action: "SCHEDULE_DELETED",
+    entity: "LoadSheddingSchedule",
+    entityId: id,
+  });
+  await cache.del(feederCacheKey(existing.feederId));
+  return deleted;
+};
+
 export const ScheduleServices = {
   create,
   generate,
@@ -520,5 +584,6 @@ export const ScheduleServices = {
   getById,
   reschedule,
   cancel,
+  softDelete,
   syncStatuses,
 };

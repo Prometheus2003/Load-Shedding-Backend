@@ -5,7 +5,7 @@ import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { notifyUsers } from "../../utils/notify.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, queryEnum, queryString } from "../../utils/pagination.js";
 import { isCompletedFor, settlePaid } from "../bill/bill.service.js";
 import type { TRefundPayload } from "./payment.interface.js";
 
@@ -22,15 +22,19 @@ const include = {
 const list = async (where: Prisma.PaymentWhereInput, query: Record<string, unknown>) => {
   const { page, limit, skip, orderBy } = getPagination(query, ["createdAt", "amount", "paidAt"]);
   const andConditions: Prisma.PaymentWhereInput[] = [where];
-  if (typeof query.status === "string") {
-    andConditions.push({ status: query.status as PaymentStatus });
-  }
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const status = queryEnum<PaymentStatus>(
+    query.status,
+    ["UNPAID", "PAID", "FAILED", "CANCELLED", "REFUNDED"],
+    "status",
+  );
+  if (status) andConditions.push({ status });
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { bkashTrxId: { contains: query.searchTerm, mode: "insensitive" } },
-        { payerReference: { contains: query.searchTerm, mode: "insensitive" } },
-        { bill: { billingMonth: { contains: query.searchTerm } } },
+        { bkashTrxId: { contains: searchTerm, mode: "insensitive" } },
+        { payerReference: { contains: searchTerm, mode: "insensitive" } },
+        { bill: { billingMonth: { contains: searchTerm } } },
       ],
     });
   }
@@ -118,8 +122,8 @@ const refundPayment = async (actorId: string, paymentId: string, payload: TRefun
   }
 
   return prisma.$transaction(async (tx) => {
-    const updated = await tx.payment.update({
-      where: { id: paymentId },
+    const { count } = await tx.payment.updateMany({
+      where: { id: paymentId, status: "PAID" },
       data: {
         status: "REFUNDED",
         refundTrxId: result.refundTrxID,
@@ -128,11 +132,18 @@ const refundPayment = async (actorId: string, paymentId: string, payload: TRefun
         refundedAt: new Date(),
         gatewayResponse: result as Prisma.InputJsonValue,
       },
+    });
+    if (!count) {
+      throw new AppError(httpStatus.CONFLICT, "Payment was already refunded or modified");
+    }
+    const updated = await tx.payment.findUniqueOrThrow({
+      where: { id: paymentId },
       omit: { gatewayResponse: true },
     });
+    const bill = await tx.bill.findUniqueOrThrow({ where: { id: payment.billId } });
     await tx.bill.update({
       where: { id: payment.billId },
-      data: { status: "UNPAID", paidAt: null },
+      data: { status: bill.dueDate < new Date() ? "OVERDUE" : "UNPAID", paidAt: null },
     });
     await notifyUsers(
       [payment.userId],

@@ -6,7 +6,15 @@ import { prisma } from "../../lib/prisma.js";
 import { remember } from "../../lib/redis.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import {
+  buildMeta,
+  getPagination,
+  queryDate,
+  queryEnum,
+  queryString,
+} from "../../utils/pagination.js";
+import { BillServices } from "../bill/bill.service.js";
+import { ScheduleServices } from "../schedule/schedule.service.js";
 import { userPublicSelect } from "../user/user.service.js";
 import type { TCreateTechnician, TUpdateUserStatus } from "./admin.interface.js";
 
@@ -16,18 +24,21 @@ const getUsers = async (query: Record<string, unknown>) => {
   const { page, limit, skip, orderBy } = getPagination(query, ["createdAt", "name", "email"]);
 
   const andConditions: Prisma.UserWhereInput[] = [{ isDeleted: false }];
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       OR: [
-        { name: { contains: query.searchTerm, mode: "insensitive" } },
-        { email: { contains: query.searchTerm, mode: "insensitive" } },
-        { phone: { contains: query.searchTerm } },
-        { customer: { meterNumber: { contains: query.searchTerm, mode: "insensitive" } } },
+        { name: { contains: searchTerm, mode: "insensitive" } },
+        { email: { contains: searchTerm, mode: "insensitive" } },
+        { phone: { contains: searchTerm } },
+        { customer: { meterNumber: { contains: searchTerm, mode: "insensitive" } } },
       ],
     });
   }
-  if (typeof query.role === "string") andConditions.push({ role: query.role as UserRole });
-  if (typeof query.status === "string") andConditions.push({ status: query.status as UserStatus });
+  const role = queryEnum<UserRole>(query.role, ["ADMIN", "TECHNICIAN", "CUSTOMER"], "role");
+  if (role) andConditions.push({ role });
+  const status = queryEnum<UserStatus>(query.status, ["ACTIVE", "BLOCKED"], "status");
+  if (status) andConditions.push({ status });
   const where: Prisma.UserWhereInput = { AND: andConditions };
 
   const [data, total] = await prisma.$transaction([
@@ -169,9 +180,12 @@ const createTechnician = async (actorId: string, payload: TCreateTechnician) => 
 /** One dashboard call = many aggregate queries in parallel, cached for 60 s. */
 const getDashboardStats = () =>
   remember("admin:dashboard", 60, async () => {
+    await Promise.all([ScheduleServices.syncStatuses(), BillServices.syncOverdueBills()]);
+
     const now = new Date();
-    const startOfDay = new Date(now);
-    startOfDay.setHours(0, 0, 0, 0);
+    // Day boundary in Bangladesh time (UTC+6), matching schedule generation
+    const dhakaDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(now);
+    const startOfDay = new Date(`${dhakaDate}T00:00:00+06:00`);
     const endOfDay = new Date(startOfDay.getTime() + 24 * 3600_000);
 
     const [
@@ -236,9 +250,8 @@ const getDashboardStats = () =>
       outages: {
         byStatus: toMap(outagesByStatus, "status"),
         openBySeverity: toMap(outagesBySeverity, "severity"),
-        avgRestorationMinutes: avgRestoration[0]?.avg_minutes
-          ? Math.round(avgRestoration[0].avg_minutes)
-          : null,
+        avgRestorationMinutes:
+          avgRestoration[0]?.avg_minutes != null ? Math.round(avgRestoration[0].avg_minutes) : null,
         topAreasLast30Days: topAreas,
       },
       loadShedding: {
@@ -263,15 +276,18 @@ const getDashboardStats = () =>
 const getAuditLogs = async (query: Record<string, unknown>) => {
   const { page, limit, skip, orderBy } = getPagination(query);
   const andConditions: Prisma.AuditLogWhereInput[] = [];
-  if (typeof query.entity === "string") andConditions.push({ entity: query.entity });
-  if (typeof query.entityId === "string") andConditions.push({ entityId: query.entityId });
-  if (typeof query.actorId === "string") andConditions.push({ actorId: query.actorId });
-  if (typeof query.action === "string") {
-    andConditions.push({ action: { contains: query.action, mode: "insensitive" } });
-  }
-  if (typeof query.from === "string")
-    andConditions.push({ createdAt: { gte: new Date(query.from) } });
-  if (typeof query.to === "string") andConditions.push({ createdAt: { lte: new Date(query.to) } });
+  const entity = queryString(query.entity);
+  if (entity) andConditions.push({ entity });
+  const entityId = queryString(query.entityId);
+  if (entityId) andConditions.push({ entityId });
+  const actorId = queryString(query.actorId);
+  if (actorId) andConditions.push({ actorId });
+  const action = queryString(query.action);
+  if (action) andConditions.push({ action: { contains: action, mode: "insensitive" } });
+  const from = queryDate(query.from, "from");
+  if (from) andConditions.push({ createdAt: { gte: from } });
+  const to = queryDate(query.to, "to");
+  if (to) andConditions.push({ createdAt: { lte: to } });
   const where: Prisma.AuditLogWhereInput = { AND: andConditions };
 
   const [data, total] = await prisma.$transaction([

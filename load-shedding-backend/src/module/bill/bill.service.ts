@@ -14,7 +14,7 @@ import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { buildInvoicePdf } from "../../utils/invoicePdf.js";
 import { notifyUsers } from "../../utils/notify.js";
-import { buildMeta, getPagination } from "../../utils/pagination.js";
+import { buildMeta, getPagination, queryEnum, queryString } from "../../utils/pagination.js";
 import { FLAT_RATES, RESIDENTIAL_SLABS, type TCreateBill, VAT_RATE } from "./bill.interface.js";
 
 type TActor = { userId: string; role: UserRole };
@@ -106,24 +106,36 @@ const scopeFor = async (actor: TActor): Promise<Prisma.BillWhereInput> => {
   return { customerId: customer?.id ?? "none" };
 };
 
+/** Marks unpaid bills past their due date as OVERDUE (called by cron and on reads for serverless). */
+const syncOverdueBills = async () => {
+  const { count } = await prisma.bill.updateMany({
+    where: { status: "UNPAID", dueDate: { lt: new Date() }, isDeleted: false },
+    data: { status: "OVERDUE" },
+  });
+  return count;
+};
+
 const getAll = async (actor: TActor, query: Record<string, unknown>) => {
+  await syncOverdueBills();
   const { page, limit, skip, orderBy } = getPagination(
     query,
     ["createdAt", "billingMonth", "amount", "dueDate"],
     "billingMonth",
   );
   const andConditions: Prisma.BillWhereInput[] = [{ isDeleted: false }, await scopeFor(actor)];
-  if (typeof query.status === "string") andConditions.push({ status: query.status as BillStatus });
-  if (typeof query.billingMonth === "string") {
-    andConditions.push({ billingMonth: query.billingMonth });
-  }
-  if (typeof query.customerId === "string") andConditions.push({ customerId: query.customerId });
-  if (typeof query.searchTerm === "string" && query.searchTerm) {
+  const status = queryEnum<BillStatus>(query.status, ["UNPAID", "PAID", "OVERDUE"], "status");
+  if (status) andConditions.push({ status });
+  const billingMonth = queryString(query.billingMonth);
+  if (billingMonth) andConditions.push({ billingMonth });
+  const customerId = queryString(query.customerId);
+  if (customerId) andConditions.push({ customerId });
+  const searchTerm = queryString(query.searchTerm);
+  if (searchTerm) {
     andConditions.push({
       customer: {
         OR: [
-          { meterNumber: { contains: query.searchTerm, mode: "insensitive" } },
-          { user: { name: { contains: query.searchTerm, mode: "insensitive" } } },
+          { meterNumber: { contains: searchTerm, mode: "insensitive" } },
+          { user: { name: { contains: searchTerm, mode: "insensitive" } } },
         ],
       },
     });
@@ -146,6 +158,7 @@ const getAll = async (actor: TActor, query: Record<string, unknown>) => {
 };
 
 const getById = async (actor: TActor, id: string) => {
+  await syncOverdueBills();
   const bill = await prisma.bill.findFirst({
     where: { AND: [{ id, isDeleted: false }, await scopeFor(actor)] },
     include: {
@@ -196,6 +209,9 @@ const payBill = async (userId: string, billId: string) => {
   if (!bill) throw new AppError(httpStatus.NOT_FOUND, "Bill not found");
   if (bill.status === "PAID" || bill.payment?.status === "PAID") {
     throw new AppError(httpStatus.BAD_REQUEST, "This bill is already paid");
+  }
+  if (Number(bill.amount) <= 0) {
+    throw new AppError(httpStatus.BAD_REQUEST, "Zero-amount bills do not require online payment");
   }
 
   const amount = Number(bill.amount).toFixed(2);
@@ -411,4 +427,5 @@ export const BillServices = {
   payBill,
   paymentCallback,
   sendReceipt,
+  syncOverdueBills,
 };
