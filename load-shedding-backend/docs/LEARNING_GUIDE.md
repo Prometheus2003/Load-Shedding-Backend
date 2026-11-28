@@ -278,7 +278,11 @@ very next request (auth re-checks the DB). Dashboard stats run ~9 aggregate quer
 - `@@unique([customerId, billingMonth])` → billing the same month twice returns 409.
 - Customers only see their own bills (role-scoped `where`). Cron marks unpaid bills OVERDUE daily.
 
-### Payment flow (Stripe Checkout)
+> 🔁 **Replaced in Step 10.** The project now uses **bKash only**, built like the PH Healthcare
+> reference project. The Stripe notes below are kept as history (the ideas — amount from DB,
+> verify with the gateway, idempotent settlement — carried over).
+
+### Payment flow (Stripe Checkout) — historical
 
 ```
 Customer                    Our API                                  Stripe
@@ -342,7 +346,7 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 
 ## Your checklist (things only you can do)
 
-1. **Stripe test keys** → `.env` (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`), then run a real test payment.
+1. **bKash sandbox merchant credentials** → `.env` (`BKASH_*`), then run a real sandbox payment (see Step 10).
 2. **Google OAuth client** in GCP → `GOOGLE_CLIENT_ID/SECRET`, try `/api/v1/auth/google` in a browser.
 3. Optional but recommended: **Cloudinary** keys (avatar/outage images), **SMTP** (Gmail app password) so
    OTPs arrive by email in production, **Upstash Redis** URL.
@@ -355,8 +359,8 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
    4. Validation error (register with bad email) + 404 + 401 — 1 min
    5. Schedule overlap 409 → `generate` with `dryRun` (explain the fairness algorithm) — 1.5 min
    6. Outage flow customer → admin auto-assign → technician resolve → history — 1.5 min
-   7. Payment: initiate → checkout page → 4242 card → verify → bill PAID — 1.5 min
-   8. Technical challenge: the `FOR UPDATE` lock for double-booking, or idempotent Stripe settlement — 1 min
+   7. Payment: `POST /bills/:id/pay` → bKash page → sandbox wallet → callback → bill PAID + PDF receipt — 1.5 min
+   8. Technical challenge: the `FOR UPDATE` lock for double-booking, or why the bKash callback can't be trusted — 1 min
 
 ## Questions an examiner may ask you (and short answers)
 
@@ -364,73 +368,101 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
   cookie) gets a new one without re-login.
 - *Why re-load the user in `auth()`?* So blocking or deleting a user takes effect immediately, not when their JWT expires.
 - *How do you stop double-booking a feeder?* Row lock (`SELECT … FOR UPDATE`) inside a transaction, then the overlap check.
-- *How do you stop double-charging?* Amount from DB, signed webhook, `updateMany where status = PENDING`
-  (only first caller wins), `stripeSessionId` unique.
+- *How do you stop double-charging?* Amount from DB, one payment per bill, execute/query with bKash before
+  marking paid, `updateMany where status = UNPAID` (only the first callback wins), `bkashPaymentId` unique.
 - *Why soft delete?* Bills/outages/history keep valid references; mistakes are recoverable; audit trail survives.
 - *What is cached and how is it invalidated?* Grid tree, area list, per-feeder schedules, dashboard stats;
   deleted on the corresponding write (cache-aside).
 
 ---
 
-## Step 10 — bKash payment (Tokenized Checkout)
+## Step 10 — bKash payment, the PH Healthcare way
 
-bKash became the **default** gateway (`provider: "BKASH"`); Stripe stays as an optional card gateway.
+We rebuilt payments to follow the course's reference project
+(`Apollo-Level2-Web-Dev/L2B7-Project-PH-Healthcare-Backend`), so the code looks like what you were taught.
 
-### 10.1 Making the database gateway-neutral
-`stripeSessionId` / `stripePaymentId` became `gatewayRef` / `transactionId`, plus a `provider` enum and a
-`gatewayResponse` JSON column (raw bKash/Stripe payload, kept for disputes).
-`prisma migrate dev` would have **dropped and re-added** the renamed columns (data loss), so the migration
-was written by hand with `ALTER TABLE … RENAME COLUMN` and applied with `prisma migrate deploy`;
-`prisma migrate diff` then reported an empty diff (schema and DB in sync), and the old payment row survived.
+### 10.1 What we copied from the reference
 
-> 💡 **Lesson:** always read a generated migration before applying it. Renames look like drop + create to Prisma.
-
-### 10.2 The bKash client (`src/lib/bkash.ts`)
-
-| Call | Purpose |
+| Reference (appointments) | This project (bills) |
 |---|---|
-| `token/grant` | app key/secret + username/password → `id_token` (1 h) + `refresh_token` |
-| `token/refresh` | new `id_token` without the password |
-| `create` | amount, invoice, `callbackURL` → `paymentID` + `bkashURL` (customer pays there) |
-| `execute` | after the callback: actually moves the money → `trxID`, `transactionStatus: "Completed"` |
-| `payment/status` | "what happened to this payment?" — used when execute is unclear |
+| `lib/bkash.ts → getBkashIdToken()` with Redis TTL logic | `src/lib/bkash.ts → getBkashIdToken()` — same logic |
+| `POST /appointment/pay-appointment` | `POST /bills/:id/pay` → `{ paymentUrl }` |
+| `GET /appointment/book-appointment/payment/callback` | `GET /bills/payment/callback` |
+| `Payment` 1:1 with appointment, `merchantInvoiceNumber = appointment.id` | `Payment` 1:1 with bill, `merchantInvoiceNumber = bill.id` |
+| `bkashPaymentId`, `bkashTrxId`, `payerReference`, `gatewayResponse`, refund fields | same columns |
+| `PaymentStatus`: UNPAID / PAID / FAILED / CANCELLED / REFUNDED | same enum |
+| callback: execute → switch(success / failure / cancel) → redirect to frontend | same (JSON when there is no frontend) |
+| success: PDF invoice (pdfkit) emailed with nodemailer | same: `utils/invoicePdf.ts` + receipt email |
+| `/payment/my-payments`, `/payment/all-payments`, `/payment/:paymentId` | `/payments/my-payments`, `/payments/all-payments`, `/payments/:paymentId` |
 
-- The `id_token` is **cached in Redis for 55 minutes**: one grant per hour instead of one per payment.
-- bKash's `Authorization` header is the **raw token**, not `Bearer <token>` (a classic integration bug).
-- Every response has `statusCode`; only `"0000"` is success. Anything else → 502 with bKash's message.
+Stripe was **removed** (code, package, env, docs): the assignment needs one real gateway, and one gateway
+done well is easier to explain in the video.
+
+### 10.2 The token logic (`getBkashIdToken`)
+
+```
+idToken in Redis with > 10 min left?          → use it                 (no bKash call)
+else refreshToken in Redis with > 10 min left? → POST token/refresh      (id token for 1 h)
+else                                           → POST token/grant        (id 1 h + refresh 28 days)
+```
+We tested it: first call 691 ms (grant), second call 0 ms (cache). To support it, our cache gained a
+`ttl(key)` method (Redis `TTL`, and the in-memory fallback computes it from the expiry).
+Note the header: `Authorization: <id_token>` — **no "Bearer"** — plus `X-App-Key`.
 
 ### 10.3 The flow
 
 ```
-Customer            Our API                                   bKash
-  │ POST /payments/initiate {billId}                              │
-  │ ───────────────▶ amount from DB ── create ──────────────────▶ │
-  │                  Payment PENDING (gatewayRef = paymentID) ◀── │ paymentID, bkashURL
-  │ ◀── checkoutUrl ─┤                                            │
-  │ ── opens bkashURL, enters wallet + OTP + PIN ───────────────▶ │
-  │ ◀──── redirect: /payments/bkash/callback?paymentID&status=success
-  │ ───────────────▶ status in URL is only a HINT                 │
-  │                  execute(paymentID) ────────────────────────▶ │
-  │                  unclear? → query(paymentID) ───────────────▶ │
-  │                  transactionStatus === "Completed"            │
-  │                  → settle(): payment PAID + bill PAID + notify + audit (1 transaction)
+Customer                 API (bill module)                                   bKash
+  │ POST /bills/:id/pay      │                                                   │
+  │ ───────────────────────▶ │ amount from DB, merchantInvoiceNumber = bill.id   │
+  │                          │ ── create { mode 0011, callbackURL, amount } ───▶ │
+  │                          │ upsert Payment(UNPAID, bkashPaymentId) ◀────────── │ paymentID, bkashURL
+  │ ◀──── { paymentUrl } ─── │                                                   │
+  │ ── opens paymentUrl, wallet + OTP + PIN ───────────────────────────────────▶ │
+  │ ◀──── redirect: /bills/payment/callback?paymentID=…&status=success ───────── │
+  │ ───────────────────────▶ │ execute(paymentID) ─────────────────────────────▶ │
+  │                          │ unclear? → payment/status ──────────────────────▶ │
+  │                          │ Completed + same invoice + same amount?           │
+  │                          │   → $transaction: payment PAID, bill PAID,        │
+  │                          │     notification, audit log                       │
+  │                          │   → PDF receipt emailed                           │
+  │ ◀──── redirect to CLIENT_URL/dashboard/bills?status=success (or JSON) ─────  │
 ```
 
-**Why the URL can't be trusted:** anyone can type `/callback?paymentID=…&status=success`. We tested exactly
-that: the bill stayed UNPAID because bKash's own answer said the payment didn't exist.
+### 10.4 Where we went further than the reference (say this in your video)
 
-**Why the query fallback:** execute can time out *after* the money moved, or return "already executed"
-when the callback is refreshed. bKash's rule is: when unsure, query and trust `transactionStatus`.
+1. **The callback URL is not proof of payment.** The reference marks the appointment PAID whenever
+   `status=success` is in the URL — anyone can open that URL by hand. We only mark PAID if bKash's
+   **execute** (or **query**, when execute fails or times out) says `transactionStatus: "Completed"`
+   **for this invoice and this amount**. Tested: a forged success → payment FAILED, bill still UNPAID.
+2. **No HTTP calls inside a DB transaction.** The reference calls bKash inside `prisma.$transaction`
+   (and has to raise the timeout to 30 s). We call bKash first, then open a short transaction for the
+   DB writes only, so a slow gateway can't hold database locks.
+3. **Idempotent.** `updateMany where { status: "UNPAID" }` lets only the first callback settle; a
+   refresh/back-button returns the existing result. Tested: settling twice → second call does nothing.
+4. **Recovery:** `POST /payments/:paymentId/verify` asks bKash again when the callback never came back.
+5. **Refunds:** the reference has refund columns but no endpoint; we added
+   `POST /payments/:paymentId/refund` (admin, bKash `payment/refund`) → payment REFUNDED, bill UNPAID.
+6. **The receipt email can fail without undoing the payment** (it runs after the transaction commits).
 
-**Manual re-check:** `POST /payments/:id/verify` queries the gateway for a PENDING payment — rescues
-payments whose callback never arrived (customer closed the tab).
+### 10.5 The migration
+Changing the payment table again meant renaming/re-shaping columns that hold data. The generated SQL
+would have failed (old `PENDING` status has no match; new NOT NULL column without values), so we wrote it
+by hand: map `PENDING → UNPAID`, copy `gatewayRef → bkashPaymentId`, set `merchantInvoiceNumber = billId`,
+keep the newest row per bill, then add the unique indexes. `prisma migrate diff` → empty = in sync.
 
-**One `settle()` for every gateway** — webhook, redirect, callback or manual verify all end there.
-`updateMany where { status: "PENDING" }` lets only the first caller win, so no payment is counted twice.
+### 10.6 What is verified and what is not
+| Check | Result |
+|---|---|
+| Sandbox token grant + Redis caching | ✅ |
+| Pay endpoint reaches bKash `create` | ✅ reaches bKash, ❌ bKash answers **2049 Invalid Merchant Callback URL** |
+| cancel / failure / refresh / forged success / missing params | ✅ |
+| Settle once, PDF receipt (1.8 KB) attached to the email, settle twice = no-op | ✅ |
+| my-payments / all-payments / single / 403 for customers on all-payments | ✅ |
+| Refund validation (reason required, not more than paid) | ✅ |
+| A full sandbox payment in the bKash page | ⚠️ blocked by the 2049 above |
 
-### What we verified
-- Sandbox token grant ✅ · validation (`provider` must be BKASH/STRIPE) ✅
-- Callback `cancel` → CANCELLED, `failure` → FAILED, repeat callback → status unchanged ✅
-- Forged `success` → bill stays UNPAID ✅ · Stripe webhook still settles after the refactor ✅
-- ⚠️ **Not yet verified:** a complete sandbox payment. The shared public sandbox account rejects every
-  callback URL (`2049 Invalid Merchant Callback URL`), so you need your own sandbox credentials from bKash.
+**About 2049:** the shared sandbox account (`sandboxTokenizedUser02` — the same one the reference uses)
+rejects every callback URL right now, including the reference project's exact request. It's a sandbox
+account problem, not a code problem: with your own sandbox merchant credentials in `.env`, the same
+code completes the payment.

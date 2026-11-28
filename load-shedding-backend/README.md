@@ -2,7 +2,7 @@
 
 A REST API for a power distribution company. It manages its grid (zones → substations → feeders → areas),
 publishes **load-shedding schedules** (by hand or **auto-generated fairly**), takes **outage reports**
-from customers and routes them to **technicians**, and lets customers **pay electricity bills with bKash** (Stripe cards optional).
+from customers and routes them to **technicians**, and lets customers **pay electricity bills with bKash**.
 
 > B7A6 · Student ID `L2B7-0473` · Assignment #3 *Load Shedding & Power Management*
 
@@ -54,7 +54,7 @@ follow a repair. This API gives:
 ## Tech stack
 
 TypeScript (ESM) · Express 5 · PostgreSQL · Prisma 7 (`@prisma/adapter-pg`) · Zod 4 · JWT + bcrypt ·
-Google OAuth (google-auth-library) · **bKash Tokenized Checkout** · Stripe Checkout (optional) · Redis (with in-memory fallback) ·
+Google OAuth (google-auth-library) · **bKash Tokenized Checkout** · PDFKit (receipts) · Redis (with in-memory fallback) ·
 Nodemailer + EJS · Multer + Cloudinary · node-cron · helmet · express-rate-limit · Biome · tsx / tsup · Vercel
 
 ## Architecture
@@ -68,7 +68,7 @@ Route → auth(...roles) → validateRequest(zod) → Controller (catchAsync) �
 src/
 ├── app.ts  server.ts          # express setup / boot (DB → Redis → mailer → seed → cron → listen)
 ├── config/index.ts            # all env values
-├── lib/                       # prisma, redis, mailer, cloudinary, multer, bkash, stripe, cron
+├── lib/                       # prisma, redis, mailer, cloudinary, multer, bkash, cron
 ├── middleware/                # auth, validateRequest, globalErrorHandler, notFound, rateLimiter
 ├── module/<name>/             # .route .controller .service .validation .interface
 │   auth user zone substation feeder area schedule outage notification bill payment admin
@@ -84,7 +84,7 @@ api/index.ts                   # Vercel serverless entry
 `load_shedding_schedules` · `outage_reports` + `outage_status_histories` · `bills` + `payments` ·
 `notifications` · `audit_logs`. Soft delete (`isDeleted`/`deletedAt`), uuid ids, indexes on every
 filter/lookup path, unique constraints for business rules (one bill per customer per month, one
-payment per gateway reference). ERD in [`docs/LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md#step-2--database-design-prisma-schema).
+payment per bill, unique bKash paymentID). ERD in [`docs/LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md#step-2--database-design-prisma-schema).
 
 ## Highlights (beyond CRUD)
 
@@ -95,16 +95,16 @@ payment per gateway reference). ERD in [`docs/LEARNING_GUIDE.md`](docs/LEARNING_
   with optimistic concurrency, full status history and restoration time.
 - **Auto-assignment** to the least-busy available technician in the outage's zone.
 - **Slab tariff** bill calculation with VAT and a line-by-line breakdown.
-- **bKash** (default gateway): token grant/refresh cached in Redis, create → callback → **execute** with a
-  **query fallback** when execute is unclear, manual re-verify endpoint, amount check.
-- **Stripe** (optional): signed webhook (raw body), verify-on-return.
-- Both gateways share one **idempotent `settle()`** — a payment can never be counted twice.
+- **bKash Tokenized Checkout**, built like the PH Healthcare reference: `getBkashIdToken()` keeps the
+  id/refresh tokens in Redis and refreshes before expiry; `POST /bills/:id/pay` → bKash →
+  `GET /bills/payment/callback` → **execute** (query fallback) → bill PAID → **PDF receipt emailed**.
+  The callback's `status=success` is never trusted alone; settlement is idempotent; admin refunds.
 - **Redis caching** of grid hierarchy, public area list, per-feeder schedules and dashboard stats,
   invalidated on writes.
 - **Audit log** for every critical action; **notifications** to affected customers/technicians.
 - Rate limiting (stricter on auth), helmet, CORS, httpOnly cookies + Bearer tokens.
 
-## API endpoints (75)
+## API endpoints (74)
 
 Base URL: `/api/v1` · 🔓 public · 🔐 any logged-in user · 👑 admin · 🔧 technician · 👤 customer
 
@@ -181,20 +181,20 @@ List query params: `searchTerm`, `page`, `limit`, `sortBy`, `sortOrder`, plus fi
 | DELETE | `/outages/:id` | 👑 |
 </details>
 
-<details><summary><b>Bills (4), Payments (8), Notifications (3), Admin (7)</b></summary>
+<details><summary><b>Bills (6), Payments (5), Notifications (3), Admin (7)</b></summary>
 
 | Method | Path | Access |
 |---|---|---|
 | POST | `/bills` | 👑 |
 | GET | `/bills` · `/bills/:id` | 👑 👤 (own) |
 | DELETE | `/bills/:id` | 👑 |
-| POST | `/payments/initiate` `{ billId, provider: BKASH|STRIPE }` | 👤 |
-| GET | `/payments/bkash/callback?paymentID=&status=` | bKash redirect |
-| POST | `/payments/:id/verify` (re-check with gateway) | 👑 👤 (own) |
-| POST | `/payments/webhook` | Stripe (signed) |
-| GET | `/payments/verify?session_id=` | Stripe redirect |
-| GET | `/payments/cancel?session_id=` | Stripe redirect |
-| GET | `/payments` · `/payments/:id` | 👑 👤 (own) |
+| POST | `/bills/:id/pay` → `{ paymentUrl }` | 👤 |
+| GET | `/bills/payment/callback?paymentID=&status=` | bKash redirect |
+| GET | `/payments/my-payments` | 👤 |
+| GET | `/payments/all-payments?status&searchTerm` | 👑 |
+| GET | `/payments/:paymentId` | 👑 👤 (own) |
+| POST | `/payments/:paymentId/verify` (ask bKash again) | 👑 👤 (own) |
+| POST | `/payments/:paymentId/refund` | 👑 |
 | GET | `/notifications` | 🔐 |
 | PATCH | `/notifications/:id/read` · `/notifications/read-all` | 🔐 |
 | GET | `/admin/dashboard-stats` | 👑 |
@@ -216,7 +216,7 @@ List query params: `searchTerm`, `page`, `limit`, `sortBy`, `sortOrder`, plus fi
 
 ## Run locally
 
-Requirements: Node 20+, PostgreSQL. Redis/SMTP/Cloudinary/Stripe/Google are optional locally.
+Requirements: Node 20+, PostgreSQL. Redis/SMTP/Cloudinary/Google are optional locally.
 bKash needs sandbox credentials (see below).
 
 ```bash
@@ -234,25 +234,19 @@ Without `REDIS_URL`, an in-memory cache is used.
 Scripts: `dev`, `build`, `start`, `typecheck`, `lint`, `format`, `db:migrate`, `db:generate`, `db:seed`.
 
 ### bKash setup (sandbox → live)
-1. Get **sandbox merchant credentials** (username, password, app key, app secret) from bKash:
-   register at the bKash developer portal (https://developer.bka.sh) or request them from bKash merchant support.
-2. Put them in `BKASH_USERNAME`, `BKASH_PASSWORD`, `BKASH_APP_KEY`, `BKASH_APP_SECRET`.
-   `BKASH_BASE_URL` stays `https://tokenized.sandbox.bka.sh/v1.2.0-beta` until you go live.
-3. bKash only redirects to a **callback URL it accepts** for your merchant. Set `BACKEND_URL` to your
-   deployed URL (e.g. `https://<project>.vercel.app`); the callback is `$BACKEND_URL/api/v1/payments/bkash/callback`.
-4. `POST /payments/initiate` → open `checkoutUrl` → pay with the sandbox test wallet bKash gives you →
-   the browser returns to the callback → the API executes the payment → bill PAID.
+Implemented like the PH Healthcare reference project (`src/lib/bkash.ts`, `module/bill`, `module/payment`).
 
-> ⚠️ The shared public sandbox account (`sandboxTokenizedUser02`) in `.env.example` issues tokens but
-> currently rejects every callback URL (`2049 Invalid Merchant Callback URL`), so you need your own sandbox credentials.
+1. `.env` already holds the **public sandbox** values the reference uses
+   (`BKASH_USERNAME=sandboxTokenizedUser02` …) and `BKASH_CALLBACK_URL=http://localhost:5000/api/v1`.
+2. Flow: `POST /bills/:id/pay` (customer) → open `paymentUrl` → pay in the bKash page with the sandbox
+   test wallet → bKash redirects to `/bills/payment/callback` → API executes → bill PAID → receipt PDF emailed.
+3. Going live: use the merchant credentials bKash issues you, `BKASH_BASE_URL=https://tokenized.pay.bka.sh/v1.2.0-beta`
+   and `BKASH_CALLBACK_URL=https://<your-api>/api/v1`.
 
-### Stripe setup (optional — card payments, test mode)
-1. Create a Stripe account → Developers → API keys → copy the **test** secret key into `STRIPE_SECRET_KEY`.
-2. Local webhooks: install the Stripe CLI and run
-   `stripe listen --forward-to localhost:5000/api/v1/payments/webhook` → copy the `whsec_…` into `STRIPE_WEBHOOK_SECRET`.
-3. Production: Dashboard → Webhooks → add endpoint `https://<api>/api/v1/payments/webhook` with events
-   `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_failed`.
-4. Pay with card `4242 4242 4242 4242`, any future date, any CVC.
+> ⚠️ **Known sandbox issue (checked 2026-11-28):** the shared sandbox account grants tokens but answers every
+> `create` with `2049 Invalid Merchant Callback URL` — for localhost *and* public URLs, with the reference
+> project's exact request too. If you see this, ask bKash (or your instructor) for your own sandbox merchant
+> credentials and put them in `.env`; no code change is needed.
 
 ### Google login setup (GCP)
 1. Google Cloud Console → APIs & Services → OAuth consent screen (External) → Credentials →

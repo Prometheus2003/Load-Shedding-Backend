@@ -70,10 +70,6 @@
       "value": ""
     },
     {
-      "key": "sessionId",
-      "value": ""
-    },
-    {
       "key": "bkashPaymentId",
       "value": ""
     },
@@ -2356,33 +2352,24 @@
               ]
             }
           }
-        }
-      ]
-    },
-    {
-      "name": "Payments (bKash + Stripe)",
-      "description": "bKash (default): Initiate → open checkoutUrl in a browser → pay with the sandbox test wallet from your bKash sandbox credentials → bKash redirects to /payments/bkash/callback → we EXECUTE with bKash → bill PAID.\nStripe (optional): provider STRIPE → card 4242 4242 4242 4242 → webhook + /verify.",
-      "item": [
+        },
         {
-          "name": "Initiate payment — bKash",
+          "name": "Pay bill with bKash (customer)",
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [],
             "url": {
-              "raw": "{{baseUrl}}/payments/initiate",
+              "raw": "{{baseUrl}}/bills/{{billId}}/pay",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "payments",
-                "initiate"
+                "bills",
+                "{{billId}}",
+                "pay"
               ]
             },
+            "description": "Returns paymentUrl. Open it in a browser and pay with the bKash sandbox test wallet; bKash then redirects to /bills/payment/callback.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2392,10 +2379,6 @@
                   "type": "string"
                 }
               ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"billId\": \"{{billId}}\",\n  \"provider\": \"BKASH\"\n}"
             }
           },
           "event": [
@@ -2405,7 +2388,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "try { const v = pm.response.json().data.paymentId; if (v) pm.collectionVariables.set(\"paymentId\", v); } catch (e) {}",
-                  "try { const v = pm.response.json().data.gatewayRef; if (v) pm.collectionVariables.set(\"bkashPaymentId\", v); } catch (e) {}"
+                  "try { const v = pm.response.json().data.bkashPaymentId; if (v) pm.collectionVariables.set(\"bkashPaymentId\", v); } catch (e) {}"
                 ]
               }
             }
@@ -2417,13 +2400,13 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/payments/bkash/callback?paymentID={{bkashPaymentId}}&status=success",
+              "raw": "{{baseUrl}}/bills/payment/callback?paymentID={{bkashPaymentId}}&status=success",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "payments",
-                "bkash",
+                "bills",
+                "payment",
                 "callback"
               ],
               "query": [
@@ -2437,7 +2420,7 @@
                 }
               ]
             },
-            "description": "Normally opened by bKash after the customer pays. Calling it with status=success without paying does NOT mark the bill paid — the server asks bKash (execute/query) first.",
+            "description": "Opened by bKash after payment. Calling it yourself with status=success does NOT mark the bill paid: the server executes/queries with bKash first.",
             "auth": {
               "type": "noauth"
             }
@@ -2449,13 +2432,13 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/payments/bkash/callback?paymentID={{bkashPaymentId}}&status=cancel",
+              "raw": "{{baseUrl}}/bills/payment/callback?paymentID={{bkashPaymentId}}&status=cancel",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
-                "payments",
-                "bkash",
+                "bills",
+                "payment",
                 "callback"
               ],
               "query": [
@@ -2473,9 +2456,131 @@
               "type": "noauth"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "Payments (bKash)",
+      "description": "Read and manage payments. Paying happens in Bills → Pay bill with bKash.",
+      "item": [
+        {
+          "name": "My payments (customer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/my-payments?status=PAID",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "my-payments"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PAID"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "try { const v = pm.response.json().data[0].id; if (v) pm.collectionVariables.set(\"paymentId\", v); } catch (e) {}"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Verify payment with gateway (manual re-check)",
+          "name": "All payments (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/all-payments?status=PAID&searchTerm=&page=1&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "all-payments"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "PAID"
+                },
+                {
+                  "key": "searchTerm",
+                  "value": ""
+                },
+                {
+                  "key": "page",
+                  "value": 1
+                },
+                {
+                  "key": "limit",
+                  "value": 10
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Single payment",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/payments/{{paymentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "payments",
+                "{{paymentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Verify payment with bKash (manual re-check)",
           "request": {
             "method": "POST",
             "header": [],
@@ -2490,7 +2595,7 @@
                 "verify"
               ]
             },
-            "description": "Queries bKash/Stripe for a PENDING payment (e.g. the callback never arrived) and settles it if the gateway says Completed.",
+            "description": "Asks bKash (payment/status) about an UNPAID payment, e.g. when the callback never arrived, and settles it if bKash says Completed.",
             "auth": {
               "type": "bearer",
               "bearer": [
@@ -2504,7 +2609,7 @@
           }
         },
         {
-          "name": "Initiate payment — Stripe",
+          "name": "Refund payment (admin)",
           "request": {
             "method": "POST",
             "header": [
@@ -2514,13 +2619,14 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/payments/initiate",
+              "raw": "{{baseUrl}}/payments/{{paymentId}}/refund",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "payments",
-                "initiate"
+                "{{paymentId}}",
+                "refund"
               ]
             },
             "auth": {
@@ -2528,159 +2634,30 @@
               "bearer": [
                 {
                   "key": "token",
-                  "value": "{{customerToken}}",
+                  "value": "{{adminToken}}",
                   "type": "string"
                 }
               ]
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"billId\": \"{{billId}}\",\n  \"provider\": \"STRIPE\"\n}"
+              "raw": "{\n  \"reason\": \"Customer was billed twice\"\n}"
             }
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "try { const v = pm.response.json().data.paymentId; if (v) pm.collectionVariables.set(\"paymentId\", v); } catch (e) {}",
-                  "try { const v = pm.response.json().data.gatewayRef; if (v) pm.collectionVariables.set(\"sessionId\", v); } catch (e) {}"
-                ]
-              }
-            }
-          ]
+          }
         },
         {
-          "name": "Verify (Stripe success redirect)",
+          "name": "Customer calls all-payments (403)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/payments/verify?session_id={{sessionId}}",
+              "raw": "{{baseUrl}}/payments/all-payments",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "payments",
-                "verify"
-              ],
-              "query": [
-                {
-                  "key": "session_id",
-                  "value": "{{sessionId}}"
-                }
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "Cancel (Stripe cancel redirect)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/payments/cancel?session_id={{sessionId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "payments",
-                "cancel"
-              ],
-              "query": [
-                {
-                  "key": "session_id",
-                  "value": "{{sessionId}}"
-                }
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            }
-          }
-        },
-        {
-          "name": "Webhook (called by Stripe)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/payments/webhook",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "payments",
-                "webhook"
-              ]
-            },
-            "auth": {
-              "type": "noauth"
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"note\": \"Use `stripe listen --forward-to localhost:5000/api/v1/payments/webhook`; unsigned calls return 400.\"\n}"
-            }
-          }
-        },
-        {
-          "name": "List payments",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/payments?status=PAID&provider=BKASH",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "payments"
-              ],
-              "query": [
-                {
-                  "key": "status",
-                  "value": "PAID"
-                },
-                {
-                  "key": "provider",
-                  "value": "BKASH"
-                }
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{customerToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Get payment",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/payments/{{paymentId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "payments",
-                "{{paymentId}}"
+                "all-payments"
               ]
             },
             "auth": {
