@@ -29,11 +29,15 @@ export const sendEmail = async (
   subject: string,
   template: string,
   data: Record<string, unknown>,
+  attachments: { filename: string; content: Buffer }[] = [],
 ) => {
   const html = await ejs.renderFile(path.join(templatesDir, `${template}.ejs`), data);
   if (!transporter) {
-    console.log(`📧 [dev email] to=${to} subject="${subject}" data=${JSON.stringify(data)}`);
+    const files = attachments.map((a) => `${a.filename} (${a.content.length} bytes)`).join(", ");
+    console.log(
+      `📧 [dev email] to=${to} subject="${subject}" data=${JSON.stringify(data)}${files ? ` attachments=${files}` : ""}`,
+    );
     return;
   }
-  await transporter.sendMail({ from: config.smtp.from, to, subject, html });
+  await transporter.sendMail({ from: config.smtp.from, to, subject, html, attachments });
 };

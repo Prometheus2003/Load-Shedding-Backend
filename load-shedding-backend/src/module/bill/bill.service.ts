@@ -1,13 +1,18 @@
 import httpStatus from "http-status";
+import { config } from "../../config/index.js";
 import type {
   BillStatus,
   ConnectionType,
+  Payment,
   Prisma,
   UserRole,
 } from "../../generated/prisma/client.js";
+import { type BkashResult, bkash, isBkashSuccess } from "../../lib/bkash.js";
+import { sendEmail } from "../../lib/mailer.js";
 import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
+import { buildInvoicePdf } from "../../utils/invoicePdf.js";
 import { notifyUsers } from "../../utils/notify.js";
 import { buildMeta, getPagination } from "../../utils/pagination.js";
 import { FLAT_RATES, RESIDENTIAL_SLABS, type TCreateBill, VAT_RATE } from "./bill.interface.js";
@@ -152,9 +157,8 @@ const getById = async (actor: TActor, id: string) => {
           user: { select: { name: true, email: true } },
         },
       },
-      payments: {
-        orderBy: { createdAt: "desc" },
-        select: { id: true, status: true, amount: true, paidAt: true, createdAt: true },
+      payment: {
+        select: { id: true, status: true, amount: true, bkashTrxId: true, paidAt: true },
       },
     },
   });
@@ -175,4 +179,236 @@ const softDelete = async (actorId: string, id: string) => {
   return deleted;
 };
 
-export const BillServices = { create, getAll, getById, softDelete };
+// =====================================================================================
+// bKash payment (same shape as the reference's payAppointment + bookAppointmentCallback)
+// =====================================================================================
+
+/**
+ * Step 1 — the customer asks to pay a bill.
+ * The amount comes from OUR database, never from the request. One Payment row per bill:
+ * a retry after a failed/cancelled attempt updates the same row (merchantInvoiceNumber = bill id).
+ */
+const payBill = async (userId: string, billId: string) => {
+  const bill = await prisma.bill.findFirst({
+    where: { id: billId, isDeleted: false, customer: { userId } },
+    include: { customer: { select: { user: { select: { email: true } } } }, payment: true },
+  });
+  if (!bill) throw new AppError(httpStatus.NOT_FOUND, "Bill not found");
+  if (bill.status === "PAID" || bill.payment?.status === "PAID") {
+    throw new AppError(httpStatus.BAD_REQUEST, "This bill is already paid");
+  }
+
+  const amount = Number(bill.amount).toFixed(2);
+  const payerReference = bill.customer.user.email;
+
+  // The HTTP call to bKash happens OUTSIDE any DB transaction: a slow gateway must not hold DB locks
+  const created = await bkash.createPayment({
+    amount,
+    payerReference,
+    merchantInvoiceNumber: bill.id,
+  });
+  if (!isBkashSuccess(created) || !created.paymentID || !created.bkashURL) {
+    throw new AppError(
+      httpStatus.BAD_GATEWAY,
+      `bKash create payment failed: ${created.statusMessage ?? created.errorMessage ?? "unknown"} (${created.statusCode ?? created.errorCode ?? "-"})`,
+    );
+  }
+
+  const payment = await prisma.payment.upsert({
+    where: { billId: bill.id },
+    create: {
+      billId: bill.id,
+      userId,
+      amount,
+      merchantInvoiceNumber: bill.id,
+      bkashPaymentId: created.paymentID,
+      payerReference,
+      gatewayResponse: created as Prisma.InputJsonValue,
+    },
+    update: {
+      status: "UNPAID",
+      amount,
+      bkashPaymentId: created.paymentID,
+      bkashTrxId: null,
+      gatewayResponse: created as Prisma.InputJsonValue,
+    },
+  });
+  await writeAudit({
+    actorId: userId,
+    action: "PAYMENT_INITIATED",
+    entity: "Payment",
+    entityId: payment.id,
+    metadata: { billId, bkashPaymentId: created.paymentID, amount },
+  });
+
+  return { paymentId: payment.id, bkashPaymentId: created.paymentID, paymentUrl: created.bkashURL };
+};
+
+/** Emails the PDF receipt. A failed email must never undo a successful payment. */
+const sendReceipt = async (paymentId: string) => {
+  const p = await prisma.payment.findUniqueOrThrow({
+    where: { id: paymentId },
+    include: {
+      bill: {
+        include: { customer: { include: { user: { select: { name: true, email: true } } } } },
+      },
+    },
+  });
+  const { customer } = p.bill;
+  const calc = calculateBill(p.bill.unitsConsumed, customer.connectionType);
+  const pdf = await buildInvoicePdf({
+    customerName: customer.user.name,
+    customerEmail: customer.user.email,
+    meterNumber: customer.meterNumber,
+    address: customer.address,
+    billingMonth: p.bill.billingMonth,
+    unitsConsumed: p.bill.unitsConsumed,
+    breakdown: calc.lines,
+    vat: calc.vat,
+    amount: Number(p.amount).toFixed(2),
+    trxID: p.bkashTrxId ?? "-",
+    paymentID: p.bkashPaymentId ?? "-",
+    paidAt: p.paidAt ?? new Date(),
+  });
+  await sendEmail(
+    customer.user.email,
+    `Payment receipt: ${p.bill.billingMonth} electricity bill`,
+    "paymentReceipt",
+    {
+      name: customer.user.name,
+      amount: Number(p.amount).toFixed(2),
+      billingMonth: p.bill.billingMonth,
+      trxID: p.bkashTrxId,
+    },
+    [{ filename: `receipt-${p.bill.billingMonth}.pdf`, content: pdf }],
+  );
+};
+
+const resultUrl = (status: string, billId: string) =>
+  `${config.client_url}/dashboard/bills?status=${status}&billId=${billId}`;
+
+/**
+ * Step 2 — bKash sends the customer's browser to
+ *   /bills/payment/callback?paymentID=…&status=success|failure|cancel
+ * Like the reference we EXECUTE and branch on status. Unlike a naive version, "success" in the
+ * URL is only a hint (anyone can type it): the bill becomes PAID only if bKash's execute (or,
+ * when execute is unclear, query) answers transactionStatus = "Completed" for the right amount.
+ */
+const paymentCallback = async (query: Record<string, unknown>) => {
+  const { paymentID, status } = query;
+  if (typeof paymentID !== "string" || !paymentID) {
+    throw new AppError(httpStatus.BAD_REQUEST, "Payment Id Missing");
+  }
+  if (typeof status !== "string" || !status) {
+    throw new AppError(httpStatus.BAD_REQUEST, "Payment Status is Missing");
+  }
+
+  const payment = await prisma.payment.findUnique({ where: { bkashPaymentId: paymentID } });
+  if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment Not Found!");
+  const done = (s: string, urlStatus: string, extra: Record<string, unknown> = {}) => ({
+    status: s,
+    billId: payment.billId,
+    ...extra,
+    redirectUrl: resultUrl(urlStatus, payment.billId),
+  });
+
+  // Refresh / back button: a finished payment is reported, never changed
+  if (payment.status !== "UNPAID") {
+    return done(payment.status, payment.status.toLowerCase(), { alreadyProcessed: true });
+  }
+
+  if (status === "failure" || status === "cancel") {
+    const newStatus = status === "cancel" ? "CANCELLED" : "FAILED";
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: "UNPAID" },
+      data: { status: newStatus, gatewayResponse: { callbackStatus: status } },
+    });
+    return done(newStatus, status);
+  }
+  if (status !== "success") return done("UNPAID", "payment-failed");
+
+  let executed = await bkash.executePayment(paymentID);
+  // Execute can time out after the money moved, or say "already executed" on a refresh.
+  // bKash's rule: when unsure, query the payment and trust its transactionStatus.
+  if (!isBkashSuccess(executed) || !executed.transactionStatus) {
+    executed = await bkash.queryPayment(paymentID);
+  }
+
+  if (!isCompletedFor(payment, executed)) {
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: "UNPAID" },
+      data: { status: "FAILED", gatewayResponse: executed as Prisma.InputJsonValue },
+    });
+    return done("FAILED", "failure", {
+      reason: executed.statusMessage ?? executed.transactionStatus,
+    });
+  }
+
+  const settled = await settlePaid(payment, executed);
+  return done("PAID", "success", { trxID: executed.trxID, alreadyProcessed: !settled });
+};
+
+/**
+ * Marks payment + bill PAID in one transaction, then emails the receipt.
+ * Shared by the callback and by manual verification (POST /payments/:paymentId/verify).
+ * Returns false when someone else already settled it (idempotent).
+ */
+export const settlePaid = async (payment: Payment, executed: BkashResult) => {
+  const settled = await prisma.$transaction(async (tx) => {
+    // Only the first caller flips UNPAID → PAID, so a double callback can't pay twice
+    const { count } = await tx.payment.updateMany({
+      where: { id: payment.id, status: "UNPAID" },
+      data: {
+        status: "PAID",
+        bkashTrxId: executed.trxID,
+        paidAt: new Date(),
+        gatewayResponse: executed as Prisma.InputJsonValue,
+      },
+    });
+    if (!count) return false;
+
+    const bill = await tx.bill.update({
+      where: { id: payment.billId },
+      data: { status: "PAID", paidAt: new Date() },
+    });
+    await notifyUsers(
+      [payment.userId],
+      "PAYMENT",
+      "Payment received",
+      `৳${payment.amount} received via bKash for your ${bill.billingMonth} bill (TrxID ${executed.trxID}).`,
+      tx,
+    );
+    await writeAudit(
+      {
+        actorId: payment.userId,
+        action: "PAYMENT_SUCCEEDED",
+        entity: "Payment",
+        entityId: payment.id,
+        metadata: { billId: payment.billId, trxID: executed.trxID, amount: executed.amount },
+      },
+      tx,
+    );
+    return true;
+  });
+
+  if (settled) {
+    await sendReceipt(payment.id).catch((e) => console.error("Receipt email failed:", e.message));
+  }
+  return settled;
+};
+
+/** Did bKash really complete THIS payment for THIS amount? */
+export const isCompletedFor = (payment: Payment, r: BkashResult) =>
+  r.transactionStatus === "Completed" &&
+  r.merchantInvoiceNumber === payment.merchantInvoiceNumber &&
+  Math.round(Number(r.amount) * 100) === Math.round(Number(payment.amount) * 100);
+
+export const BillServices = {
+  create,
+  getAll,
+  getById,
+  softDelete,
+  payBill,
+  paymentCallback,
+  sendReceipt,
+};
