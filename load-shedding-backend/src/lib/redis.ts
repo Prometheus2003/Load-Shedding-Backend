@@ -85,11 +85,18 @@ export const connectRedis = async () => {
     console.log("⚠️  REDIS_URL not set: using in-memory cache (development only)");
     return;
   }
-  redisClient = createClient({ url: config.redis_url });
-  redisClient.on("error", (err) => console.error("Redis error:", err.message));
-  await redisClient.connect();
-  cache = new RedisStore(redisClient);
-  console.log("✅ Redis connected");
+  try {
+    redisClient = createClient({ url: config.redis_url });
+    redisClient.on("error", (err) => console.error("Redis error:", err.message));
+    await redisClient.connect();
+    cache = new RedisStore(redisClient);
+    console.log("✅ Redis connected");
+  } catch (err) {
+    redisClient = null;
+    console.error(
+      `⚠️  Redis connection failed (${(err as Error).message}): falling back to in-memory cache`,
+    );
+  }
 };
 
 /** Read-through cache helper: return cached JSON or compute, store and return it. */

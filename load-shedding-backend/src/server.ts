@@ -24,15 +24,17 @@ const bootstrap = async () => {
 };
 
 // Close the HTTP server and DB pool cleanly instead of dropping in-flight requests
-const shutdown = async (reason: string, err?: unknown) => {
-  console.error(`❌ ${reason}`, err ?? "");
+const shutdown = async (reason: string, err?: unknown, exitCode = 1) => {
+  if (exitCode === 0) console.log(`🛑 ${reason}`);
+  else console.error(`❌ ${reason}`, err ?? "");
   server?.close();
   await prisma.$disconnect();
-  process.exit(1);
+  process.exit(exitCode);
 };
 
-process.on("unhandledRejection", (err) => shutdown("Unhandled rejection", err));
-process.on("uncaughtException", (err) => shutdown("Uncaught exception", err));
-process.on("SIGTERM", () => shutdown("SIGTERM received"));
+process.on("unhandledRejection", (err) => shutdown("Unhandled rejection", err, 1));
+process.on("uncaughtException", (err) => shutdown("Uncaught exception", err, 1));
+process.on("SIGTERM", () => shutdown("SIGTERM received", undefined, 0));
+process.on("SIGINT", () => shutdown("SIGINT received", undefined, 0));
 
 bootstrap().catch((err) => shutdown("Failed to start", err));

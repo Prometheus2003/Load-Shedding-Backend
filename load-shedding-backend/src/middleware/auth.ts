@@ -23,13 +23,6 @@ export const auth =
 
       const decoded = jwtUtils.verifyAccessToken(token);
 
-      if (roles.length && !roles.includes(decoded.role)) {
-        throw new AppError(
-          httpStatus.FORBIDDEN,
-          "You do not have permission to access this resource",
-        );
-      }
-
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
         select: { id: true, email: true, role: true, status: true, isDeleted: true },

@@ -30,6 +30,7 @@ app.use(cookieParser());
 app.get("/", (_req, res) => {
   res.json({
     success: true,
+    statusCode: 200,
     message: "⚡ Load Shedding & Power Management API is running",
     data: { version: "v1", docs: "/api/v1" },
   });

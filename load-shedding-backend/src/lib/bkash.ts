@@ -126,6 +126,8 @@ const authorizedPost = async (path: string, body: unknown) =>
 
 export const isBkashSuccess = (r: BkashResult) => r.statusCode === "0000";
 
+const callbackBase = () => config.bkash.callback_url.replace(/\/+$/, "");
+
 export const bkash = {
   createPayment: (input: {
     amount: string;
@@ -135,7 +137,7 @@ export const bkash = {
     authorizedPost("create", {
       mode: "0011", // checkout without saving the wallet (agreement-less)
       payerReference: input.payerReference,
-      callbackURL: `${config.bkash.callback_url}/bills/payment/callback`,
+      callbackURL: `${callbackBase()}/bills/payment/callback`,
       amount: input.amount,
       currency: "BDT",
       intent: "sale",

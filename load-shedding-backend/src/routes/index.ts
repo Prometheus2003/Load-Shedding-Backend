@@ -14,6 +14,31 @@ import { ZoneRoutes } from "../module/zone/zone.route.js";
 
 const router = Router();
 
+router.get("/", (_req, res) => {
+  res.json({
+    success: true,
+    statusCode: 200,
+    message: "⚡ Load Shedding & Power Management API v1",
+    data: {
+      version: "v1",
+      modules: [
+        "/api/v1/auth",
+        "/api/v1/users",
+        "/api/v1/zones",
+        "/api/v1/substations",
+        "/api/v1/feeders",
+        "/api/v1/areas",
+        "/api/v1/schedules",
+        "/api/v1/outages",
+        "/api/v1/bills",
+        "/api/v1/payments",
+        "/api/v1/notifications",
+        "/api/v1/admin",
+      ],
+    },
+  });
+});
+
 // Each module registers its router here and is mounted at /api/v1/<path>
 const moduleRoutes: { path: string; route: Router }[] = [
   { path: "/auth", route: AuthRoutes },
