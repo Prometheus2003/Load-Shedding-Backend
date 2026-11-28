@@ -186,3 +186,82 @@ Try: `GET /api/v1/feeders?searchTerm=uttara&priority=LOW&sortBy=loadMw&sortOrder
 With driver adapters, `P2002` no longer has `meta.target`. The field is inside
 `meta.driverAdapterError.cause.constraint.index` (e.g. `zones_name_key`). The error handler
 now parses that, so a duplicate returns `409 "A record with this name already exists"`.
+
+---
+
+## Step 6 — Business logic: schedules, outages, notifications, admin
+
+### 6.1 Load-shedding schedules (`module/schedule`)
+
+**Conflict detection without race conditions**
+
+Two windows overlap when `existing.start < new.end AND existing.end > new.start`.
+Checking that and then inserting is *two* steps — two admins could both pass the check before
+either inserts (a classic race → double booking). We fix it with a **row lock**:
+
+```ts
+await prisma.$transaction(async (tx) => {
+  await tx.$queryRaw`SELECT id FROM feeders WHERE id = ${feederId} FOR UPDATE`; // 🔒 queue up here
+  const conflict = await findConflict(tx, feederId, start, end);               // now safe
+  if (conflict) throw new AppError(409, "...");
+  await tx.loadSheddingSchedule.create(...);
+});                                                                              // 🔓 lock released
+```
+
+**Other rules**: CRITICAL feeders can never be scheduled, max 4 h per slot, start must be in the
+future, only SCHEDULED items can be rescheduled, cancelling an ACTIVE one = "power restored early".
+
+**Automatic generation** — `POST /schedules/generate` `{ substationId, date, deficitMw, fromHour, toHour, slotHours, dryRun }`
+
+For every slot, pick feeders until their load ≥ deficit, sorted by:
+1. how many slots the feeder was already shed **today** (rotation → fairness)
+2. priority LOW → NORMAL → HIGH (CRITICAL excluded)
+3. total shed minutes in the **last 7 days** (long-term fairness)
+
+`dryRun: true` returns the plan without saving. Saving is one transaction (all slots or none).
+Example output for a 40 MW deficit, 17:00–23:00, 2 h slots:
+
+```
+17:00  50MW  UTR-F07(LOW), UTR-F03(NORMAL)
+19:00  55MW  UTR-F11(HIGH), UTR-F07(LOW)
+21:00  45MW  UTR-F03(NORMAL), UTR-F11(HIGH)     ← every feeder off exactly twice; hospital never
+```
+
+**Status lifecycle by the clock**: `syncStatuses()` moves SCHEDULED → ACTIVE → COMPLETED.
+It runs every minute via `node-cron` *and* at the start of schedule reads — because on Vercel
+(serverless) there is no long-running process to run cron.
+
+**Caching**: a customer's `GET /schedules/my-area` is cached per feeder and invalidated whenever a
+schedule on that feeder changes.
+
+### 6.2 Outage reports (`module/outage`) — a state machine
+
+```
+REPORTED ──assign──▶ ASSIGNED ──start──▶ IN_PROGRESS ──resolve──▶ RESOLVED
+   ├──reject──▶ REJECTED     └─(re-assign)─┘
+   └──cancel──▶ CANCELLED ◀── (from REPORTED or ASSIGNED only)
+```
+
+The allowed moves live in ONE table (`OUTAGE_TRANSITIONS` in `outage.interface.ts`).
+Every change goes through `moveStatus()` which:
+1. checks the transition is allowed (400 otherwise),
+2. updates **only if the status is still what we read** (`updateMany where { id, status: from }`) —
+   *optimistic concurrency*: if two people act at once, the second gets 409 instead of overwriting,
+3. appends a row to `OutageStatusHistory` (restoration tracking timeline),
+all inside the same transaction as the notification + audit log.
+
+Other rules: a customer can't report while their area is in *planned* load shedding (it's not a fault)
+and can only have one open report. **Auto-assign** picks the available technician in the outage's
+zone with the fewest open jobs. Same `GET /outages` URL for all roles — the service adds a
+role-based `where` (admin: all, technician: their jobs, customer: their reports). Someone else's
+report returns **404, not 403**, so its existence isn't leaked.
+
+### 6.3 Notifications
+Created by services (`notifyUsers` uses one `createMany` for many users). Users list theirs with
+`unread` count in `meta`, mark one or all as read. The `where: { id, userId }` ensures you can only
+touch your own.
+
+### 6.4 Admin
+`router.use(auth("ADMIN"))` guards the whole router at once. Blocking a user takes effect on their
+very next request (auth re-checks the DB). Dashboard stats run ~9 aggregate queries in parallel
+(`Promise.all`), two of them raw SQL (`AVG(resolvedAt - createdAt)`), and are cached 60 s.
