@@ -1,7 +1,8 @@
 node_modules
 dist
-.env
 src/generated
 .vercel
+# secrets: every .env file except the documented template
+.env
 .env.*
 !.env.example
