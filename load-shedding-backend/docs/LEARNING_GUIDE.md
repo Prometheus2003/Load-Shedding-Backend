@@ -94,3 +94,50 @@ erDiagram
 - The datasource has no `url` — it is in `prisma.config.ts`. At runtime we pass a **driver adapter**
   (`@prisma/adapter-pg`) to `new PrismaClient({ adapter })`.
 - `prisma migrate dev` no longer runs `generate` automatically — run `npm run db:generate`.
+
+---
+
+## Step 3 — The core layer (used by every module)
+
+```
+src/
+├── server.ts          # boot order: DB → Redis → mailer → seed admin → listen
+├── app.ts             # helmet, cors, parsers, /api/v1 router, notFound, error handler
+├── config/index.ts    # the ONLY place that reads process.env
+├── lib/               # one shared instance of each external client
+│   ├── prisma.ts  redis.ts  mailer.ts  cloudinary.ts  multer.ts  stripe.ts
+├── middleware/
+│   ├── auth.ts  validateRequest.ts  globalErrorHandler.ts  notFound.ts  rateLimiter.ts
+├── utils/
+│   ├── AppError.ts  catchAsync.ts  sendResponse.ts  jwtUtils.ts  pagination.ts
+│   ├── auditLog.ts  notify.ts  compact.ts  seed.ts
+└── templates/         # EJS email templates
+```
+
+### How one request flows
+
+```
+Request
+  → helmet / cors / json parser / rate limiter        (app.ts)
+  → router: /api/v1/<module>                          (routes/index.ts)
+  → auth("ADMIN")        401 no token · 403 wrong role · 403 blocked
+  → validateRequest(zod) 400 with a list of field errors
+  → controller (catchAsync)  reads req, calls service, calls sendResponse
+  → service              business rules + Prisma; throws AppError on purpose
+  → globalErrorHandler   turns ANY thrown error into { success:false, message, errors:[] }
+```
+
+### Key ideas
+
+- **One error funnel.** Services just `throw new AppError(404, "Feeder not found")`. They never
+  touch `res`. The global handler also translates library errors:
+  Zod → 400 field list, Prisma `P2002` → 409 "already exists", `P2025` → 404, JWT expired → 401.
+- **Re-check the user in `auth()`.** A JWT is valid until it expires, even if the admin blocked the
+  user 5 minutes ago. Loading the user from the DB on each request closes that hole.
+- **Bearer token first, cookie second.** The assignment requires `Authorization: Bearer`;
+  the cookie lets a browser client work too.
+- **Redis with a fallback.** `lib/redis.ts` exposes a tiny `cache` interface. With `REDIS_URL` it is
+  real Redis; without it, an in-memory Map with TTLs — so the project runs on any laptop.
+  `remember(key, ttl, fn)` = "return cached value, or compute + cache it" (read-through cache).
+- **Rate limiting**: 300 req / 15 min for the API, 20 / 15 min for login/register/OTP endpoints.
+- **Graceful shutdown**: on a crash we close the server and the DB pool instead of dying mid-request.
