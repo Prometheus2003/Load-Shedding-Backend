@@ -14,9 +14,20 @@ const uniqueFields = (err: Prisma.PrismaClientKnownRequestError): string => {
   const meta = err.meta as Record<string, unknown> | undefined;
   if (Array.isArray(meta?.target)) return meta.target.join(", ");
   if (typeof meta?.target === "string") return meta.target;
-  const cause = (meta?.driverAdapterError as { cause?: { constraint?: { fields?: string[] } } })
-    ?.cause;
-  return cause?.constraint?.fields?.join(", ") ?? "field";
+  // Prisma 7 + driver adapter: { driverAdapterError: { cause: { table, constraint: { index | fields } } } }
+  const cause = (
+    meta?.driverAdapterError as {
+      cause?: { table?: string; constraint?: { fields?: string[]; index?: string } };
+    }
+  )?.cause;
+  if (cause?.constraint?.fields?.length) return cause.constraint.fields.join(", ");
+  const index = cause?.constraint?.index;
+  if (index) {
+    // "zones_name_key" -> "name", "areas_feederId_name_key" -> "feederId_name"
+    const withoutTable = cause.table ? index.replace(`${cause.table}_`, "") : index;
+    return withoutTable.replace(/_key$/, "");
+  }
+  return "value";
 };
 
 /**

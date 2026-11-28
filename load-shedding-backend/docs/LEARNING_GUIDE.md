@@ -141,3 +141,48 @@ Request
   `remember(key, ttl, fn)` = "return cached value, or compute + cache it" (read-through cache).
 - **Rate limiting**: 300 req / 15 min for the API, 20 / 15 min for login/register/OTP endpoints.
 - **Graceful shutdown**: on a crash we close the server and the DB pool instead of dying mid-request.
+
+---
+
+## Step 5 — Grid modules (zone, substation, feeder, area)
+
+Each module has the same 5 files. Learn one, you know them all:
+
+| File | Responsibility | Knows about HTTP? |
+|---|---|---|
+| `x.route.ts` | URL + method → middleware chain → controller | yes |
+| `x.validation.ts` | Zod schemas for the request body | no |
+| `x.interface.ts` | TS types *inferred* from the Zod schemas (`z.infer`) | no |
+| `x.controller.ts` | read `req`, call service, `sendResponse` | yes |
+| `x.service.ts` | business rules + Prisma | **no** — reusable from cron jobs, seed, other services |
+
+### The list-endpoint recipe (used everywhere)
+
+```ts
+const { page, limit, skip, orderBy } = getPagination(query, ["name", "createdAt"]); // sort whitelist
+const andConditions: Prisma.FeederWhereInput[] = [{ isDeleted: false }];          // always hide deleted
+if (query.searchTerm) andConditions.push({ OR: [{ name: { contains, mode: "insensitive" } }, ...] });
+if (query.priority)   andConditions.push({ priority: query.priority });           // exact filters
+const [data, total] = await prisma.$transaction([findMany({ where, skip, take, orderBy }), count({ where })]);
+return { data, meta: { page, limit, total, totalPages } };
+```
+
+Try: `GET /api/v1/feeders?searchTerm=uttara&priority=LOW&sortBy=loadMw&sortOrder=asc&page=1&limit=5`
+
+### Business rules beyond CRUD
+- **Capacity check**: a feeder can't be added/enlarged if the substation's total feeder load would
+  exceed `capacityMw` (`assertCapacity` uses `prisma.feeder.aggregate({ _sum: { loadMw } })`).
+- **Safe soft delete**: a zone with live substations, a feeder with areas or upcoming schedules,
+  or an area with customers returns **409 Conflict** instead of leaving orphans.
+- **Audit log** on every create/update/delete.
+
+### Redis caching
+- `GET /zones/hierarchy` (4 nested levels) is cached 10 min; `GET /areas` (public, hit by every
+  registration form) is cached 5 min *per query string*.
+- Every grid write calls `invalidateGridCache()` → deletes every `grid:*` key. This is
+  **cache-aside with invalidation on write**: reads are fast, and data is never stale after a change.
+
+### Gotcha we hit: Prisma 7 unique errors
+With driver adapters, `P2002` no longer has `meta.target`. The field is inside
+`meta.driverAdapterError.cause.constraint.index` (e.g. `zones_name_key`). The error handler
+now parses that, so a duplicate returns `409 "A record with this name already exists"`.
