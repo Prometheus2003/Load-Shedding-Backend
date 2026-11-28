@@ -64,6 +64,11 @@ enum PaymentStatus {
   CANCELLED
 }
 
+enum PaymentProvider {
+  BKASH
+  STRIPE
+}
+
 enum NotificationType {
   SCHEDULE
   OUTAGE

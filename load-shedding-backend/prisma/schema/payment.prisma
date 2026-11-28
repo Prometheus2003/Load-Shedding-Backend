@@ -1,15 +1,20 @@
 model Payment {
-  id              String        @id @default(uuid())
+  id              String          @id @default(uuid())
   billId          String
   userId          String
-  amount          Decimal       @db.Decimal(12, 2)
+  amount          Decimal         @db.Decimal(12, 2)
   currency        String
-  status          PaymentStatus @default(PENDING)
-  stripeSessionId String        @unique
-  stripePaymentId String?
+  provider        PaymentProvider @default(BKASH)
+  status          PaymentStatus   @default(PENDING)
+  // The gateway's id for this checkout: bKash paymentID or Stripe Checkout Session id
+  gatewayRef      String          @unique
+  // The gateway's id for the money movement: bKash trxID or Stripe PaymentIntent id
+  transactionId   String?
+  // Raw execute / webhook payload, kept for disputes and debugging
+  gatewayResponse Json?
   paidAt          DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   bill Bill @relation(fields: [billId], references: [id])
   user User @relation(fields: [userId], references: [id])
