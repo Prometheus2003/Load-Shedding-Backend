@@ -79,6 +79,9 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     statusCode,
     message,
     errors,
-    ...(config.is_production ? {} : { stack: err instanceof Error ? err.stack : undefined }),
+    // Stack traces only for unexpected (5xx) errors, and never in production
+    ...(!config.is_production && statusCode >= 500 && err instanceof Error
+      ? { stack: err.stack }
+      : {}),
   });
 };
