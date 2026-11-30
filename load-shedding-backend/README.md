@@ -8,7 +8,7 @@ from customers and routes them to **technicians**, and lets customers **pay elec
 
 | | |
 |---|---|
-| **Live API** | `https://<your-project>.vercel.app/api/v1` *(fill in after deploying)* |
+| **Live API** | `https://load-shedding-backend.vercel.app/api/v1` |
 | **API docs** | [`docs/postman_collection.json`](docs/postman_collection.json) — import into Postman *(publish it and paste the link here)* |
 | **How it was built** | [`docs/LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md) — step-by-step explanation of every design decision |
 
@@ -276,7 +276,7 @@ Implemented with Stripe Checkout Sessions, signed webhooks, verify-on-return, re
 ```text
 Project Name    : Load Shedding & Power Management
 Backend Repo    : https://github.com/Prometheus2003/Load-Shedding-Backend
-Live API        : https://<your-project>.vercel.app
+Live API        : https://load-shedding-backend.vercel.app
 API Docs        : https://documenter.getpostman.com/view/<id>
 Demo Video      : https://drive.google.com/file/d/<id>/view
 Admin Email     : admin@loadshedding.com
