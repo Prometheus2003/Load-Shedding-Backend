@@ -79,7 +79,7 @@ erDiagram
    still points at real rows, and an admin mistake can be undone.
 4. **Constraints do business rules for free**:
    - `@@unique([customerId, billingMonth])` → a customer can never be billed twice for a month.
-   - `Payment.bkashPaymentId @unique`, `Payment.merchantInvoiceNumber @unique`, and `Payment.billId @unique` → one payment row per bill and a callback delivered twice cannot create duplicate payments.
+   - `Payment.stripeSessionId @unique`, `Payment.merchantInvoiceNumber @unique`, and `Payment.billId @unique` → one payment row per bill and a webhook or redirect delivered twice cannot create duplicate payments.
    - `Area @@unique([feederId, name])` → no duplicate area names on one feeder.
 5. **Indexes** match the queries we will run, e.g. `@@index([feederId, startTime, endTime])` is exactly
    the lookup used by schedule *conflict detection*.
@@ -105,7 +105,7 @@ src/
 ├── app.ts             # helmet, cors, parsers, /api/v1 router, notFound, error handler
 ├── config/index.ts    # the ONLY place that reads process.env
 ├── lib/               # one shared instance of each external client
-│   ├── prisma.ts  redis.ts  mailer.ts  cloudinary.ts  multer.ts  bkash.ts  cron.ts
+│   ├── prisma.ts  redis.ts  mailer.ts  cloudinary.ts  multer.ts  stripe.ts  cron.ts
 ├── middleware/
 │   ├── auth.ts  validateRequest.ts  globalErrorHandler.ts  notFound.ts  rateLimiter.ts
 ├── utils/
@@ -298,47 +298,33 @@ very next request (auth re-checks the DB). Dashboard stats run ~9 aggregate quer
 - `@@unique([customerId, billingMonth])` → billing the same month twice returns 409.
 - Customers only see their own bills (role-scoped `where`). Cron marks unpaid bills OVERDUE daily.
 
-> 🔁 **Replaced in Step 10.** The project now uses **bKash only**, built like the PH Healthcare
-> reference project. The Stripe notes below are kept as history (the ideas — amount from DB,
-> verify with the gateway, idempotent settlement — carried over).
-
-### Payment flow (Stripe Checkout) — historical
+### Payment flow (Stripe Checkout + Signed Webhooks)
 
 ```
 Customer                    Our API                                  Stripe
-   │ POST /payments/initiate   │                                        │
-   │ { billId } ──────────────▶│ amount read from DB (never the client) │
+   │ POST /bills/:id/pay       │                                        │
+   │ ─────────────────────────▶│ amount read from DB (never the client) │
    │                           │── checkout.sessions.create ───────────▶│
    │                           │◀─────────────── session { id, url } ───│
-   │                           │ Payment row: PENDING, stripeSessionId  │
+   │                           │ upsert Payment(UNPAID, stripeSessionId)│
    │◀── { checkoutUrl } ───────│                                        │
    │── opens checkoutUrl, pays with test card 4242 4242 4242 4242 ─────▶│
    │                           │◀── POST /payments/webhook (signed) ────│  (server → server)
-   │                           │ verify signature → markPaid()          │
-   │◀── redirect to /payments/verify?session_id=cs_… ───────────────────│  (browser)
+   │                           │ verify signature → settlePaid() + PDF  │
+   │◀── redirect to /bills/payment/success?session_id=cs_… ─────────────│  (browser)
    │                           │── sessions.retrieve(id) ──────────────▶│ ask Stripe, don't trust URL
-   │                           │ markPaid() again → already processed   │
+   │                           │ settlePaid() again → already processed │
 ```
 
 **Security & correctness decisions**
-1. **Amount comes from our DB.** A client could edit any amount it sends.
-2. **Webhook signature.** Stripe signs the raw bytes with `STRIPE_WEBHOOK_SECRET`. That's why the
-   webhook route is mounted with `express.raw()` *before* `express.json()` in `app.ts`.
-   A forged request → 400.
-3. **Idempotency.** The webhook and the redirect both call `markPaid()`, and Stripe may deliver the
-   same webhook more than once. `updateMany where { status: "PENDING" }` lets only the first caller
-   flip PENDING → PAID; later calls see `count = 0` and do nothing. `stripeSessionId @unique`
-   backs this up at the DB level.
-4. **Amount check.** `session.amount_total` must equal our stored amount, otherwise FAILED.
-5. **One live checkout per bill.** Initiating again expires the previous session.
-6. Bill + payment + notification + audit log are updated in **one transaction**.
-
-**How we tested without real keys:** we inserted a PENDING payment, then signed fake
-`checkout.session.completed` events with `stripe.webhooks.generateTestHeaderString()`:
-wrong secret → 400; valid → PAID; same event again → still one payment, bill PAID once.
-
-**To use real Stripe test mode** see the README "Stripe setup" section
-(`stripe listen --forward-to localhost:5000/api/v1/payments/webhook`).
+1. **Amount comes from our DB.** A client could tamper with any amount it sends; we multiply `bill.amount` by 100 on the server.
+2. **Webhook signature.** Stripe signs the raw request bytes with `STRIPE_WEBHOOK_SECRET`. That's why `POST /api/v1/payments/webhook` is mounted with `express.raw({ type: "application/json" })` *before* `express.json()` in `app.ts`. A forged request returns `400`.
+3. **Never trust the redirect URL alone.** `GET /bills/payment/success?session_id=…` retrieves the session directly from Stripe and verifies `payment_status === "paid"`, matching `billId`/`client_reference_id`, and exact `amount_total`.
+4. **No HTTP calls inside a DB transaction.** Stripe Checkout creation and refund API calls run *before* opening `prisma.$transaction`, so slow network I/O never holds DB locks.
+5. **Idempotent settlement.** Both the webhook and success redirect call `settlePaid()`. `updateMany where { id, status: "UNPAID" }` lets only the first caller flip `UNPAID → PAID`; subsequent calls see `count = 0` and do nothing. `stripeSessionId @unique` and `billId @unique` back this up at the DB level.
+6. **One live checkout per bill.** Initiating a retry expires any previous open Checkout Session on that bill before creating a new one.
+7. **Recovery & Refunds.** `POST /payments/:paymentId/verify` queries Stripe directly if a redirect/webhook was missed; `POST /payments/:paymentId/refund` issues a real Stripe refund (`stripe.refunds.create`), marks payment `REFUNDED`, and restores the bill to `UNPAID` (or `OVERDUE` if past due).
+8. **Resilient PDF Receipt.** Generated in-memory via `pdfkit` and emailed *after* the transaction commits so an SMTP glitch never rolls back a successful payment.
 
 ---
 
@@ -356,20 +342,20 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
 
 ## Step 9 — Documentation & delivery
 
-- `docs/postman_collection.json` — 89 requests in folders (including `GET /api/v1` overview and `DELETE /schedules/:id`). The 3 login requests store
+- `docs/postman_collection.json` — 90 requests in folders (including `GET /api/v1` overview, `DELETE /schedules/:id`, and full Stripe checkout/success/cancel/verify/refund demos). The 3 login requests store
   `adminToken / technicianToken / customerToken`; create requests store the new ids for later requests.
   Includes deliberate failure demos (validation 400, 401, 403, 404, 409 overlap, capacity exceeded).
-- `README.md` — problem, roles matrix, architecture, endpoint table, setup, bKash/Google/Vercel guides,
+- `README.md` — problem, roles matrix, architecture, endpoint table, setup, Stripe/Google/Vercel guides,
   submission block.
 
 ---
 
 ## Your checklist (things only you can do)
 
-1. **bKash sandbox merchant credentials** → `.env` (`BKASH_*`), then run a real sandbox payment (see Step 10).
+1. **Stripe test keys** → `.env` (`STRIPE_SECRET_KEY=sk_test_…`, `STRIPE_WEBHOOK_SECRET=whsec_…`), then run a real test-card payment (`4242 4242 4242 4242`).
 2. **Google OAuth client** in GCP → `GOOGLE_CLIENT_ID/SECRET`, try `/api/v1/auth/google` in a browser.
 3. Optional but recommended: **Cloudinary** keys (avatar/outage images), **SMTP** (Gmail app password) so
-   OTPs arrive by email in production, **Upstash Redis** URL.
+   OTPs and PDF receipts arrive by email in production, **Upstash Redis** URL.
 4. **Deploy**: Neon Postgres + Vercel (see README). Run `prisma migrate deploy` + seed against prod.
 5. **Postman**: import the collection, set `baseUrl` to the live URL, *Publish* the docs → paste the link.
 6. **Record the 5–10 min video** (suggested order):
@@ -379,110 +365,16 @@ wrong secret → 400; valid → PAID; same event again → still one payment, bi
    4. Validation error (register with bad email) + 404 + 401 — 1 min
    5. Schedule overlap 409 → `generate` with `dryRun` (explain the fairness algorithm) — 1.5 min
    6. Outage flow customer → admin auto-assign → technician resolve → history — 1.5 min
-   7. Payment: `POST /bills/:id/pay` → bKash page → sandbox wallet → callback → bill PAID + PDF receipt — 1.5 min
-   8. Technical challenge: the `FOR UPDATE` lock for double-booking, or why the bKash callback can't be trusted — 1 min
+   7. Payment: `POST /bills/:id/pay` → Stripe Checkout (`4242…`) → webhook / `/bills/payment/success` → bill PAID + PDF receipt — 1.5 min
+   8. Technical challenge: the `FOR UPDATE` lock for double-booking, or why Stripe webhooks use raw-body signature verification + idempotent settlement — 1 min
 
 ## Questions an examiner may ask you (and short answers)
 
 - *Why a refresh token?* Short-lived access tokens limit damage if stolen; the refresh token (httpOnly
   cookie) gets a new one without re-login.
-- *Why re-load the user in `auth()`?* So blocking or deleting a user takes effect immediately, not when their JWT expires.
-- *How do you stop double-booking a feeder?* Row lock (`SELECT … FOR UPDATE`) inside a transaction, then the overlap check.
-- *How do you stop double-charging?* Amount from DB, one payment per bill, execute/query with bKash before
-  marking paid, `updateMany where status = UNPAID` (only the first callback wins), `bkashPaymentId` unique.
+- *Why re-load the user in `auth()`?* So blocking, deleting, or changing a user's role takes effect immediately, not when their JWT expires.
+- *How do you stop double-booking a feeder?* Row lock (`SELECT … FOR UPDATE`) inside a transaction (with sorted feeder IDs for multi-feeder generation to prevent deadlocks), then the overlap check.
+- *How do you stop double-charging?* Amount from DB, expire previous open session on retry, verify Stripe webhook signature + `checkout.sessions.retrieve`, `updateMany where status = UNPAID` (only the first caller wins), `stripeSessionId` & `billId` unique.
 - *Why soft delete?* Bills/outages/history keep valid references; mistakes are recoverable; audit trail survives.
-- *What is cached and how is it invalidated?* Grid tree, area list, per-feeder schedules, dashboard stats;
+- *What is cached and how is it invalidated?* Grid tree, normalized area list, per-feeder schedules, dashboard stats;
   deleted on the corresponding write (cache-aside).
-
----
-
-## Step 10 — bKash payment, the PH Healthcare way
-
-We rebuilt payments to follow the course's reference project
-(`Apollo-Level2-Web-Dev/L2B7-Project-PH-Healthcare-Backend`), so the code looks like what you were taught.
-
-### 10.1 What we copied from the reference
-
-| Reference (appointments) | This project (bills) |
-|---|---|
-| `lib/bkash.ts → getBkashIdToken()` with Redis TTL logic | `src/lib/bkash.ts → getBkashIdToken()` — same logic |
-| `POST /appointment/pay-appointment` | `POST /bills/:id/pay` → `{ paymentUrl }` |
-| `GET /appointment/book-appointment/payment/callback` | `GET /bills/payment/callback` |
-| `Payment` 1:1 with appointment, `merchantInvoiceNumber = appointment.id` | `Payment` 1:1 with bill, `merchantInvoiceNumber = bill.id` |
-| `bkashPaymentId`, `bkashTrxId`, `payerReference`, `gatewayResponse`, refund fields | same columns |
-| `PaymentStatus`: UNPAID / PAID / FAILED / CANCELLED / REFUNDED | same enum |
-| callback: execute → switch(success / failure / cancel) → redirect to frontend | same (JSON when there is no frontend) |
-| success: PDF invoice (pdfkit) emailed with nodemailer | same: `utils/invoicePdf.ts` + receipt email |
-| `/payment/my-payments`, `/payment/all-payments`, `/payment/:paymentId` | `/payments/my-payments`, `/payments/all-payments`, `/payments/:paymentId` |
-
-Stripe was **removed** (code, package, env, docs): the assignment needs one real gateway, and one gateway
-done well is easier to explain in the video.
-
-### 10.2 The token logic (`getBkashIdToken`)
-
-```
-idToken in Redis with > 10 min left?          → use it                 (no bKash call)
-else refreshToken in Redis with > 10 min left? → POST token/refresh      (id token for 1 h)
-else                                           → POST token/grant        (id 1 h + refresh 28 days)
-```
-We tested it: first call 691 ms (grant), second call 0 ms (cache). To support it, our cache gained a
-`ttl(key)` method (Redis `TTL`, and the in-memory fallback computes it from the expiry).
-Note the header: `Authorization: <id_token>` — **no "Bearer"** — plus `X-App-Key`.
-
-### 10.3 The flow
-
-```
-Customer                 API (bill module)                                   bKash
-  │ POST /bills/:id/pay      │                                                   │
-  │ ───────────────────────▶ │ amount from DB, merchantInvoiceNumber = bill.id   │
-  │                          │ ── create { mode 0011, callbackURL, amount } ───▶ │
-  │                          │ upsert Payment(UNPAID, bkashPaymentId) ◀────────── │ paymentID, bkashURL
-  │ ◀──── { paymentUrl } ─── │                                                   │
-  │ ── opens paymentUrl, wallet + OTP + PIN ───────────────────────────────────▶ │
-  │ ◀──── redirect: /bills/payment/callback?paymentID=…&status=success ───────── │
-  │ ───────────────────────▶ │ execute(paymentID) ─────────────────────────────▶ │
-  │                          │ unclear? → payment/status ──────────────────────▶ │
-  │                          │ Completed + same invoice + same amount?           │
-  │                          │   → $transaction: payment PAID, bill PAID,        │
-  │                          │     notification, audit log                       │
-  │                          │   → PDF receipt emailed                           │
-  │ ◀──── redirect to CLIENT_URL/dashboard/bills?status=success (or JSON) ─────  │
-```
-
-### 10.4 Where we went further than the reference (say this in your video)
-
-1. **The callback URL is not proof of payment.** The reference marks the appointment PAID whenever
-   `status=success` is in the URL — anyone can open that URL by hand. We only mark PAID if bKash's
-   **execute** (or **query**, when execute fails or times out) says `transactionStatus: "Completed"`
-   **for this invoice and this amount**. Tested: a forged success → payment FAILED, bill still UNPAID.
-2. **No HTTP calls inside a DB transaction.** The reference calls bKash inside `prisma.$transaction`
-   (and has to raise the timeout to 30 s). We call bKash first, then open a short transaction for the
-   DB writes only, so a slow gateway can't hold database locks.
-3. **Idempotent.** `updateMany where { status: "UNPAID" }` lets only the first callback settle; a
-   refresh/back-button returns the existing result. Tested: settling twice → second call does nothing.
-4. **Recovery:** `POST /payments/:paymentId/verify` asks bKash again when the callback never came back.
-5. **Refunds:** the reference has refund columns but no endpoint; we added
-   `POST /payments/:paymentId/refund` (admin, bKash `payment/refund`) → payment REFUNDED, bill UNPAID.
-6. **The receipt email can fail without undoing the payment** (it runs after the transaction commits).
-
-### 10.5 The migration
-Changing the payment table again meant renaming/re-shaping columns that hold data. The generated SQL
-would have failed (old `PENDING` status has no match; new NOT NULL column without values), so we wrote it
-by hand: map `PENDING → UNPAID`, copy `gatewayRef → bkashPaymentId`, set `merchantInvoiceNumber = billId`,
-keep the newest row per bill, then add the unique indexes. `prisma migrate diff` → empty = in sync.
-
-### 10.6 What is verified and what is not
-| Check | Result |
-|---|---|
-| Sandbox token grant + Redis caching | ✅ |
-| Pay endpoint reaches bKash `create` | ✅ reaches bKash, ❌ bKash answers **2049 Invalid Merchant Callback URL** |
-| cancel / failure / refresh / forged success / missing params | ✅ |
-| Settle once, PDF receipt (1.8 KB) attached to the email, settle twice = no-op | ✅ |
-| my-payments / all-payments / single / 403 for customers on all-payments | ✅ |
-| Refund validation (reason required, not more than paid) | ✅ |
-| A full sandbox payment in the bKash page | ⚠️ blocked by the 2049 above |
-
-**About 2049:** the shared sandbox account (`sandboxTokenizedUser02` — the same one the reference uses)
-rejects every callback URL right now, including the reference project's exact request. It's a sandbox
-account problem, not a code problem: with your own sandbox merchant credentials in `.env`, the same
-code completes the payment.
