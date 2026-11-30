@@ -1,27 +1,26 @@
-// One payment per bill (1:1). Paying again after a failed/cancelled attempt reuses this row,
-// exactly like the PH Healthcare reference does for appointments.
+// One payment per bill (1:1). Retrying after a failed/cancelled attempt reuses this row.
 model Payment {
   id String @id @default(uuid())
 
   status PaymentStatus @default(UNPAID)
 
   amount   Decimal @db.Decimal(12, 2)
-  currency String  @default("BDT")
+  currency String  @default("bdt")
 
-  paymentGateway        String @default("bkash")
-  // We send the bill id as bKash's merchantInvoiceNumber, so bKash's reports map back to our bill
+  paymentGateway        String @default("stripe")
+  // Bill id used as our merchant invoice reference / Stripe client_reference_id
   merchantInvoiceNumber String @unique
 
-  bkashPaymentId String?   @unique
-  bkashTrxId     String?
-  // Shown to bKash as the payer (customer email)
-  payerReference String?
-  paidAt         DateTime?
+  stripeSessionId       String?   @unique
+  stripePaymentIntentId String?
+  // Customer email sent to Stripe Checkout
+  payerReference        String?
+  paidAt                DateTime?
 
-  // Raw create / execute / refund response, kept for disputes and debugging
+  // Raw Stripe session / webhook / refund payload, kept for disputes and debugging
   gatewayResponse Json?
 
-  refundTrxId  String?
+  refundId     String?
   refundAmount Decimal?  @db.Decimal(12, 2)
   refundReason String?
   refundedAt   DateTime?
