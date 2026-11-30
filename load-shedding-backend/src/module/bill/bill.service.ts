@@ -1,4 +1,5 @@
 import httpStatus from "http-status";
+import type Stripe from "stripe";
 import { config } from "../../config/index.js";
 import type {
   BillStatus,
@@ -7,9 +8,9 @@ import type {
   Prisma,
   UserRole,
 } from "../../generated/prisma/client.js";
-import { type BkashResult, bkash, isBkashSuccess } from "../../lib/bkash.js";
 import { sendEmail } from "../../lib/mailer.js";
 import { prisma } from "../../lib/prisma.js";
+import { getStripe } from "../../lib/stripe.js";
 import { AppError } from "../../utils/AppError.js";
 import { writeAudit } from "../../utils/auditLog.js";
 import { buildInvoicePdf } from "../../utils/invoicePdf.js";
@@ -171,7 +172,15 @@ const getById = async (actor: TActor, id: string) => {
         },
       },
       payment: {
-        select: { id: true, status: true, amount: true, bkashTrxId: true, paidAt: true },
+        select: {
+          id: true,
+          status: true,
+          amount: true,
+          currency: true,
+          stripeSessionId: true,
+          stripePaymentIntentId: true,
+          paidAt: true,
+        },
       },
     },
   });
@@ -182,8 +191,9 @@ const getById = async (actor: TActor, id: string) => {
 const softDelete = async (actorId: string, id: string) => {
   const bill = await prisma.bill.findFirst({ where: { id, isDeleted: false } });
   if (!bill) throw new AppError(httpStatus.NOT_FOUND, "Bill not found");
-  if (bill.status === "PAID")
+  if (bill.status === "PAID") {
     throw new AppError(httpStatus.BAD_REQUEST, "A paid bill can't be deleted");
+  }
   const deleted = await prisma.bill.update({
     where: { id },
     data: { isDeleted: true, deletedAt: new Date() },
@@ -193,18 +203,36 @@ const softDelete = async (actorId: string, id: string) => {
 };
 
 // =====================================================================================
-// bKash payment (same shape as the reference's payAppointment + bookAppointmentCallback)
+// Stripe Checkout payment flow (create session → webhook & verify-on-return → receipt)
 // =====================================================================================
+
+export const paymentIntentIdOf = (session: Stripe.Checkout.Session): string | null =>
+  typeof session.payment_intent === "string"
+    ? session.payment_intent
+    : (session.payment_intent?.id ?? null);
+
+/** Did Stripe really complete THIS Checkout Session for THIS bill and THIS amount? */
+export const isSessionPaidFor = (payment: Payment, session: Stripe.Checkout.Session) =>
+  session.payment_status === "paid" &&
+  (session.client_reference_id === payment.merchantInvoiceNumber ||
+    session.metadata?.billId === payment.billId) &&
+  session.amount_total === Math.round(Number(payment.amount) * 100);
+
+const resultUrl = (status: string, billId: string) =>
+  `${config.client_url.replace(/\/+$/, "")}/dashboard/bills?status=${status}&billId=${billId}`;
 
 /**
  * Step 1 — the customer asks to pay a bill.
- * The amount comes from OUR database, never from the request. One Payment row per bill:
- * a retry after a failed/cancelled attempt updates the same row (merchantInvoiceNumber = bill id).
+ * Amount is read strictly from OUR database (never from the request).
+ * One Payment row per bill: retrying expires any previous open Checkout Session and reuses the row.
  */
 const payBill = async (userId: string, billId: string) => {
   const bill = await prisma.bill.findFirst({
     where: { id: billId, isDeleted: false, customer: { userId } },
-    include: { customer: { select: { user: { select: { email: true } } } }, payment: true },
+    include: {
+      customer: { select: { meterNumber: true, user: { select: { email: true } } } },
+      payment: true,
+    },
   });
   if (!bill) throw new AppError(httpStatus.NOT_FOUND, "Bill not found");
   if (bill.status === "PAID" || bill.payment?.status === "PAID") {
@@ -214,20 +242,63 @@ const payBill = async (userId: string, billId: string) => {
     throw new AppError(httpStatus.BAD_REQUEST, "Zero-amount bills do not require online payment");
   }
 
-  const amount = Number(bill.amount).toFixed(2);
-  const payerReference = bill.customer.user.email;
+  const stripe = getStripe();
 
-  // The HTTP call to bKash happens OUTSIDE any DB transaction: a slow gateway must not hold DB locks
-  const created = await bkash.createPayment({
-    amount,
-    payerReference,
-    merchantInvoiceNumber: bill.id,
-  });
-  if (!isBkashSuccess(created) || !created.paymentID || !created.bkashURL) {
+  // Expire any previous open checkout session so the customer can't pay twice in two tabs
+  if (bill.payment?.status === "UNPAID" && bill.payment.stripeSessionId) {
+    await stripe.checkout.sessions.expire(bill.payment.stripeSessionId).catch(() => {});
+  }
+
+  const amount = Number(bill.amount).toFixed(2);
+  const unitAmount = Math.round(Number(bill.amount) * 100);
+  const currency = config.stripe.currency;
+  const payerReference = bill.customer.user.email;
+  const backendBase = config.backend_url.replace(/\/+$/, "");
+
+  // Network call to Stripe runs OUTSIDE any DB transaction so slow I/O never holds DB locks
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      customer_email: payerReference,
+      client_reference_id: bill.id,
+      metadata: {
+        billId: bill.id,
+        userId,
+        billingMonth: bill.billingMonth,
+      },
+      payment_intent_data: {
+        metadata: {
+          billId: bill.id,
+          userId,
+          billingMonth: bill.billingMonth,
+        },
+      },
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency,
+            unit_amount: unitAmount,
+            product_data: {
+              name: `Electricity Bill — ${bill.billingMonth}`,
+              description: `${bill.unitsConsumed} kWh · Meter ${bill.customer.meterNumber}`,
+            },
+          },
+        },
+      ],
+      success_url: `${backendBase}/api/v1/bills/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${backendBase}/api/v1/bills/payment/cancel?session_id={CHECKOUT_SESSION_ID}`,
+    });
+  } catch (err) {
     throw new AppError(
       httpStatus.BAD_GATEWAY,
-      `bKash create payment failed: ${created.statusMessage ?? created.errorMessage ?? "unknown"} (${created.statusCode ?? created.errorCode ?? "-"})`,
+      `Stripe checkout creation failed: ${(err as Error).message}`,
     );
+  }
+
+  if (!session.url) {
+    throw new AppError(httpStatus.BAD_GATEWAY, "Stripe did not return a checkout URL");
   }
 
   const payment = await prisma.payment.upsert({
@@ -236,28 +307,38 @@ const payBill = async (userId: string, billId: string) => {
       billId: bill.id,
       userId,
       amount,
+      currency,
+      paymentGateway: "stripe",
       merchantInvoiceNumber: bill.id,
-      bkashPaymentId: created.paymentID,
+      stripeSessionId: session.id,
       payerReference,
-      gatewayResponse: created as Prisma.InputJsonValue,
+      gatewayResponse: session as unknown as Prisma.InputJsonValue,
     },
     update: {
       status: "UNPAID",
       amount,
-      bkashPaymentId: created.paymentID,
-      bkashTrxId: null,
-      gatewayResponse: created as Prisma.InputJsonValue,
+      currency,
+      paymentGateway: "stripe",
+      stripeSessionId: session.id,
+      stripePaymentIntentId: null,
+      paidAt: null,
+      gatewayResponse: session as unknown as Prisma.InputJsonValue,
     },
   });
+
   await writeAudit({
     actorId: userId,
     action: "PAYMENT_INITIATED",
     entity: "Payment",
     entityId: payment.id,
-    metadata: { billId, bkashPaymentId: created.paymentID, amount },
+    metadata: { billId, stripeSessionId: session.id, amount, currency },
   });
 
-  return { paymentId: payment.id, bkashPaymentId: created.paymentID, paymentUrl: created.bkashURL };
+  return {
+    paymentId: payment.id,
+    sessionId: session.id,
+    checkoutUrl: session.url,
+  };
 };
 
 /** Emails the PDF receipt. A failed email must never undo a successful payment. */
@@ -272,6 +353,7 @@ const sendReceipt = async (paymentId: string) => {
   });
   const { customer } = p.bill;
   const calc = calculateBill(p.bill.unitsConsumed, customer.connectionType);
+  const currency = p.currency.toUpperCase();
   const pdf = await buildInvoicePdf({
     customerName: customer.user.name,
     customerEmail: customer.user.email,
@@ -282,8 +364,9 @@ const sendReceipt = async (paymentId: string) => {
     breakdown: calc.lines,
     vat: calc.vat,
     amount: Number(p.amount).toFixed(2),
-    trxID: p.bkashTrxId ?? "-",
-    paymentID: p.bkashPaymentId ?? "-",
+    currency,
+    paymentIntentId: p.stripePaymentIntentId ?? "-",
+    sessionId: p.stripeSessionId ?? "-",
     paidAt: p.paidAt ?? new Date(),
   });
   await sendEmail(
@@ -293,92 +376,31 @@ const sendReceipt = async (paymentId: string) => {
     {
       name: customer.user.name,
       amount: Number(p.amount).toFixed(2),
+      currency,
       billingMonth: p.bill.billingMonth,
-      trxID: p.bkashTrxId,
+      paymentIntentId: p.stripePaymentIntentId ?? p.stripeSessionId ?? "-",
     },
     [{ filename: `receipt-${p.bill.billingMonth}.pdf`, content: pdf }],
   );
 };
 
-const resultUrl = (status: string, billId: string) =>
-  `${config.client_url}/dashboard/bills?status=${status}&billId=${billId}`;
-
 /**
- * Step 2 — bKash sends the customer's browser to
- *   /bills/payment/callback?paymentID=…&status=success|failure|cancel
- * Like the reference we EXECUTE and branch on status. Unlike a naive version, "success" in the
- * URL is only a hint (anyone can type it): the bill becomes PAID only if bKash's execute (or,
- * when execute is unclear, query) answers transactionStatus = "Completed" for the right amount.
+ * Marks payment + bill PAID in one transaction, then emails the PDF receipt.
+ * Shared by the signed webhook, success-URL return, and manual re-verify endpoint.
+ * Returns false if another caller already settled it (idempotent).
  */
-const paymentCallback = async (query: Record<string, unknown>) => {
-  const { paymentID, status } = query;
-  if (typeof paymentID !== "string" || !paymentID) {
-    throw new AppError(httpStatus.BAD_REQUEST, "Payment Id Missing");
-  }
-  if (typeof status !== "string" || !status) {
-    throw new AppError(httpStatus.BAD_REQUEST, "Payment Status is Missing");
-  }
+export const settlePaid = async (payment: Payment, session: Stripe.Checkout.Session) => {
+  const paymentIntentId = paymentIntentIdOf(session);
 
-  const payment = await prisma.payment.findUnique({ where: { bkashPaymentId: paymentID } });
-  if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment Not Found!");
-  const done = (s: string, urlStatus: string, extra: Record<string, unknown> = {}) => ({
-    status: s,
-    billId: payment.billId,
-    ...extra,
-    redirectUrl: resultUrl(urlStatus, payment.billId),
-  });
-
-  // Refresh / back button: a finished payment is reported, never changed
-  if (payment.status !== "UNPAID") {
-    return done(payment.status, payment.status.toLowerCase(), { alreadyProcessed: true });
-  }
-
-  if (status === "failure" || status === "cancel") {
-    const newStatus = status === "cancel" ? "CANCELLED" : "FAILED";
-    await prisma.payment.updateMany({
-      where: { id: payment.id, status: "UNPAID" },
-      data: { status: newStatus, gatewayResponse: { callbackStatus: status } },
-    });
-    return done(newStatus, status);
-  }
-  if (status !== "success") return done("UNPAID", "payment-failed");
-
-  let executed = await bkash.executePayment(paymentID);
-  // Execute can time out after the money moved, or say "already executed" on a refresh.
-  // bKash's rule: when unsure, query the payment and trust its transactionStatus.
-  if (!isBkashSuccess(executed) || !executed.transactionStatus) {
-    executed = await bkash.queryPayment(paymentID);
-  }
-
-  if (!isCompletedFor(payment, executed)) {
-    await prisma.payment.updateMany({
-      where: { id: payment.id, status: "UNPAID" },
-      data: { status: "FAILED", gatewayResponse: executed as Prisma.InputJsonValue },
-    });
-    return done("FAILED", "failure", {
-      reason: executed.statusMessage ?? executed.transactionStatus,
-    });
-  }
-
-  const settled = await settlePaid(payment, executed);
-  return done("PAID", "success", { trxID: executed.trxID, alreadyProcessed: !settled });
-};
-
-/**
- * Marks payment + bill PAID in one transaction, then emails the receipt.
- * Shared by the callback and by manual verification (POST /payments/:paymentId/verify).
- * Returns false when someone else already settled it (idempotent).
- */
-export const settlePaid = async (payment: Payment, executed: BkashResult) => {
   const settled = await prisma.$transaction(async (tx) => {
-    // Only the first caller flips UNPAID → PAID, so a double callback can't pay twice
+    // Only the first caller flips UNPAID → PAID, so webhook + redirect can't double-settle
     const { count } = await tx.payment.updateMany({
       where: { id: payment.id, status: "UNPAID" },
       data: {
         status: "PAID",
-        bkashTrxId: executed.trxID,
+        stripePaymentIntentId: paymentIntentId,
         paidAt: new Date(),
-        gatewayResponse: executed as Prisma.InputJsonValue,
+        gatewayResponse: session as unknown as Prisma.InputJsonValue,
       },
     });
     if (!count) return false;
@@ -391,7 +413,7 @@ export const settlePaid = async (payment: Payment, executed: BkashResult) => {
       [payment.userId],
       "PAYMENT",
       "Payment received",
-      `৳${payment.amount} received via bKash for your ${bill.billingMonth} bill (TrxID ${executed.trxID}).`,
+      `${Number(payment.amount).toFixed(2)} ${payment.currency.toUpperCase()} received via Stripe for your ${bill.billingMonth} bill.`,
       tx,
     );
     await writeAudit(
@@ -400,7 +422,12 @@ export const settlePaid = async (payment: Payment, executed: BkashResult) => {
         action: "PAYMENT_SUCCEEDED",
         entity: "Payment",
         entityId: payment.id,
-        metadata: { billId: payment.billId, trxID: executed.trxID, amount: executed.amount },
+        metadata: {
+          billId: payment.billId,
+          stripeSessionId: session.id,
+          stripePaymentIntentId: paymentIntentId,
+          amountTotal: session.amount_total,
+        },
       },
       tx,
     );
@@ -413,11 +440,79 @@ export const settlePaid = async (payment: Payment, executed: BkashResult) => {
   return settled;
 };
 
-/** Did bKash really complete THIS payment for THIS amount? */
-export const isCompletedFor = (payment: Payment, r: BkashResult) =>
-  r.transactionStatus === "Completed" &&
-  r.merchantInvoiceNumber === payment.merchantInvoiceNumber &&
-  Math.round(Number(r.amount) * 100) === Math.round(Number(payment.amount) * 100);
+/**
+ * Step 2a — Stripe redirects the customer's browser here after Checkout:
+ *   GET /api/v1/bills/payment/success?session_id=cs_...
+ * Never trusts the query string alone: always asks Stripe directly for the session status.
+ */
+const paymentSuccess = async (sessionId?: string) => {
+  if (!sessionId) throw new AppError(httpStatus.BAD_REQUEST, "session_id is missing");
+
+  const payment = await prisma.payment.findUnique({ where: { stripeSessionId: sessionId } });
+  if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment not found");
+
+  if (payment.status === "PAID") {
+    return {
+      status: "PAID",
+      billId: payment.billId,
+      paymentIntentId: payment.stripePaymentIntentId,
+      alreadyProcessed: true,
+      redirectUrl: resultUrl("success", payment.billId),
+    };
+  }
+
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await getStripe().checkout.sessions.retrieve(sessionId);
+  } catch (err) {
+    throw new AppError(
+      httpStatus.BAD_GATEWAY,
+      `Stripe verification failed: ${(err as Error).message}`,
+    );
+  }
+
+  if (!isSessionPaidFor(payment, session)) {
+    return {
+      status: payment.status,
+      billId: payment.billId,
+      gatewayStatus: session.payment_status,
+      redirectUrl: resultUrl("pending", payment.billId),
+    };
+  }
+
+  const settled = await settlePaid(payment, session);
+  return {
+    status: "PAID",
+    billId: payment.billId,
+    paymentIntentId: paymentIntentIdOf(session),
+    alreadyProcessed: !settled,
+    redirectUrl: resultUrl("success", payment.billId),
+  };
+};
+
+/**
+ * Step 2b — Stripe redirects here if the customer clicks Back / Cancel on Checkout:
+ *   GET /api/v1/bills/payment/cancel?session_id=cs_...
+ */
+const paymentCancel = async (sessionId?: string) => {
+  if (!sessionId) throw new AppError(httpStatus.BAD_REQUEST, "session_id is missing");
+
+  const payment = await prisma.payment.findUnique({ where: { stripeSessionId: sessionId } });
+  if (!payment) throw new AppError(httpStatus.NOT_FOUND, "Payment not found");
+
+  if (payment.status === "UNPAID") {
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: "UNPAID" },
+      data: { status: "CANCELLED" },
+    });
+  }
+
+  return {
+    status: payment.status === "UNPAID" ? "CANCELLED" : payment.status,
+    billId: payment.billId,
+    redirectUrl: resultUrl("cancelled", payment.billId),
+  };
+};
 
 export const BillServices = {
   create,
@@ -425,7 +520,8 @@ export const BillServices = {
   getById,
   softDelete,
   payBill,
-  paymentCallback,
+  paymentSuccess,
+  paymentCancel,
   sendReceipt,
   syncOverdueBills,
 };

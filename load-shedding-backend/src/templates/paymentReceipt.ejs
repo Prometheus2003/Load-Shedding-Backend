@@ -4,10 +4,10 @@
     <h2>⚡ Payment received</h2>
     <p>Hi <%= name %>,</p>
     <p>
-      We received <strong><%= amount %> BDT</strong> via bKash for your
+      We received <strong><%= amount %> <%= currency %></strong> via Stripe for your
       <strong><%= billingMonth %></strong> electricity bill.
     </p>
-    <p>Transaction ID: <strong><%= trxID %></strong></p>
+    <p>Payment Reference: <strong><%= paymentIntentId %></strong></p>
     <p>Your receipt is attached as a PDF. Thank you!</p>
   </body>
 </html>

@@ -6,6 +6,7 @@ import { config } from "./config/index.js";
 import { globalErrorHandler } from "./middleware/globalErrorHandler.js";
 import { notFound } from "./middleware/notFound.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
+import { PaymentController } from "./module/payment/payment.controller.js";
 import router from "./routes/index.js";
 
 const app: Application = express();
@@ -20,6 +21,13 @@ app.use(
     origin: config.client_url.split(",").map((o) => o.trim()),
     credentials: true, // allow cookies to be sent cross-origin
   }),
+);
+
+// ---- Stripe webhook (MUST be mounted BEFORE express.json so Stripe gets raw bytes for signature check) ----
+app.post(
+  "/api/v1/payments/webhook",
+  express.raw({ type: "application/json" }),
+  PaymentController.handleWebhook,
 );
 
 // ---- Body parsers ----

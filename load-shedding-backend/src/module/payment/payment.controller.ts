@@ -18,11 +18,20 @@ const getSinglePayment = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, message: "Payment retrieved", data: result });
 });
 
+const handleWebhook = catchAsync(async (req, res) => {
+  const sig = req.headers["stripe-signature"];
+  const result = await PaymentServices.handleWebhook(
+    req.body as Buffer,
+    typeof sig === "string" ? sig : undefined,
+  );
+  sendResponse(res, { statusCode: httpStatus.OK, message: "Webhook processed", data: result });
+});
+
 const verifyPayment = catchAsync(async (req, res) => {
   const result = await PaymentServices.verifyPayment(req.user!, req.params.paymentId as string);
   sendResponse(res, {
     statusCode: httpStatus.OK,
-    message: result.changed ? "Payment confirmed by bKash" : "Payment status unchanged",
+    message: result.changed ? "Payment confirmed by Stripe" : "Payment status unchanged",
     data: result,
   });
 });
@@ -40,6 +49,7 @@ export const PaymentController = {
   getMyPayments,
   getAllPayments,
   getSinglePayment,
+  handleWebhook,
   verifyPayment,
   refundPayment,
 };

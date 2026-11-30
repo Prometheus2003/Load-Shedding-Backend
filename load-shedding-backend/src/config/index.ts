@@ -31,18 +31,11 @@ export const config = {
     client_secret: env("GOOGLE_CLIENT_SECRET"),
   },
 
-  bkash: {
-    // Sandbox: https://tokenized.sandbox.bka.sh/v1.2.0-beta · Live: https://tokenized.pay.bka.sh/v1.2.0-beta
-    base_url: env("BKASH_BASE_URL", "https://tokenized.sandbox.bka.sh/v1.2.0-beta"),
-    username: env("BKASH_USERNAME"),
-    password: env("BKASH_PASSWORD"),
-    app_key: env("BKASH_APP_KEY"),
-    app_secret: env("BKASH_APP_SECRET"),
-    // bKash redirects the browser to <callback_url>/bills/payment/callback
-    callback_url: env(
-      "BKASH_CALLBACK_URL",
-      `${env("BACKEND_URL", "http://localhost:5000")}/api/v1`,
-    ),
+  stripe: {
+    secret_key: env("STRIPE_SECRET_KEY"),
+    webhook_secret: env("STRIPE_WEBHOOK_SECRET"),
+    // Lowercase ISO currency code supported by Stripe Checkout (e.g. "bdt" or "usd")
+    currency: env("STRIPE_CURRENCY", "bdt").toLowerCase(),
   },
 
   cloudinary: {

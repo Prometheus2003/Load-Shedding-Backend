@@ -6,9 +6,9 @@ import { BillValidation as V } from "./bill.validation.js";
 
 const router = Router();
 
-// bKash callback: opened by the customer's browser after bKash, so no Bearer token.
-// Must come before "/:id" or Express would read "payment" as a bill id.
-router.get("/payment/callback", BillController.paymentCallback);
+// Stripe browser return URLs (no Bearer token). Must be registered before "/:id".
+router.get("/payment/success", BillController.paymentSuccess);
+router.get("/payment/cancel", BillController.paymentCancel);
 
 router.post("/", auth("ADMIN"), validateRequest(V.create), BillController.create);
 router.post("/:id/pay", auth("CUSTOMER"), BillController.payBill);

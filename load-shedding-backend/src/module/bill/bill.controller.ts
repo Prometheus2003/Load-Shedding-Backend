@@ -28,24 +28,43 @@ const payBill = catchAsync(async (req, res) => {
   const result = await BillServices.payBill(req.user!.userId, req.params.id as string);
   sendResponse(res, {
     statusCode: httpStatus.CREATED,
-    message: "Bill payment initiated. Open paymentUrl to pay with bKash.",
+    message: "Stripe Checkout session created. Open checkoutUrl to complete payment.",
     data: result,
   });
 });
 
 /**
- * bKash redirects the customer's browser here. Like the reference we send the browser on to the
- * frontend; without a frontend (CLIENT_URL = BACKEND_URL) we show the JSON result instead.
+ * Stripe redirects the customer's browser here after successful checkout.
+ * If a separate frontend exists (CLIENT_URL !== BACKEND_URL), redirect there; otherwise return JSON.
  */
-const paymentCallback = catchAsync(async (req, res) => {
-  const { redirectUrl, ...result } = await BillServices.paymentCallback(req.query);
+const paymentSuccess = catchAsync(async (req, res) => {
+  const sessionId = typeof req.query.session_id === "string" ? req.query.session_id : undefined;
+  const { redirectUrl, ...result } = await BillServices.paymentSuccess(sessionId);
   if (config.client_url !== config.backend_url) return res.redirect(redirectUrl);
   sendResponse(res, {
     statusCode: httpStatus.OK,
-    message:
-      result.status === "PAID" ? "Payment successful" : `Payment ${result.status.toLowerCase()}`,
+    message: result.status === "PAID" ? "Payment verified and completed" : "Payment not yet paid",
     data: result,
   });
 });
 
-export const BillController = { create, getAll, getById, softDelete, payBill, paymentCallback };
+const paymentCancel = catchAsync(async (req, res) => {
+  const sessionId = typeof req.query.session_id === "string" ? req.query.session_id : undefined;
+  const { redirectUrl, ...result } = await BillServices.paymentCancel(sessionId);
+  if (config.client_url !== config.backend_url) return res.redirect(redirectUrl);
+  sendResponse(res, {
+    statusCode: httpStatus.OK,
+    message: "Payment cancelled",
+    data: result,
+  });
+});
+
+export const BillController = {
+  create,
+  getAll,
+  getById,
+  softDelete,
+  payBill,
+  paymentSuccess,
+  paymentCancel,
+};
