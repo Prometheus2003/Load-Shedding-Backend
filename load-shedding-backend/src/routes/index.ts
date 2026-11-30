@@ -39,7 +39,6 @@ router.get("/", (_req, res) => {
   });
 });
 
-// Each module registers its router here and is mounted at /api/v1/<path>
 const moduleRoutes: { path: string; route: Router }[] = [
   { path: "/auth", route: AuthRoutes },
   { path: "/users", route: UserRoutes },

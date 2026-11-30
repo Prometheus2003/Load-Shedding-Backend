@@ -5,7 +5,6 @@ import { AppError } from "../../utils/AppError.js";
 import { compact } from "../../utils/compact.js";
 import type { TCompleteCustomerProfile, TUpdateMePayload } from "./user.interface.js";
 
-// `select` returns only what the client needs, and guarantees the password hash never leaks.
 export const userPublicSelect = {
   id: true,
   name: true,
@@ -67,14 +66,12 @@ const updateMe = async (userId: string, payload: TUpdateMePayload, file?: Expres
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id: userId }, data: compact({ ...userFields, avatarUrl }) });
     if (address) {
-      // updateMany so it's a no-op for non-customers instead of throwing "not found"
       await tx.customer.updateMany({ where: { userId }, data: { address } });
     }
   });
   return getMe(userId);
 };
 
-/** Google sign-ups have no meter/area yet. This creates their Customer profile. */
 const completeCustomerProfile = async (userId: string, payload: TCompleteCustomerProfile) => {
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },

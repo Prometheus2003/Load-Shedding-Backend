@@ -10,7 +10,6 @@ import { seedSuperAdmin } from "./utils/seed.js";
 let server: Server;
 
 const bootstrap = async () => {
-  // Order matters: everything the routes depend on must be ready before we accept traffic.
   await prisma.$connect();
   console.log("✅ Database connected");
   await connectRedis();

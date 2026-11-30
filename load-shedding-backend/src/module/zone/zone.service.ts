@@ -24,7 +24,6 @@ const create = async (actorId: string, payload: TCreateZone) => {
 const getAll = async (query: Record<string, unknown>) => {
   const { page, limit, skip, orderBy } = getPagination(query, ["name", "code", "createdAt"]);
 
-  // The list-endpoint recipe: collect conditions in an array, then AND them together.
   const andConditions: Prisma.ZoneWhereInput[] = [{ isDeleted: false }];
   if (typeof query.searchTerm === "string" && query.searchTerm) {
     andConditions.push({
@@ -35,7 +34,6 @@ const getAll = async (query: Record<string, unknown>) => {
   }
   const where: Prisma.ZoneWhereInput = { AND: andConditions };
 
-  // findMany + count in one round-trip
   const [data, total] = await prisma.$transaction([
     prisma.zone.findMany({
       where,
@@ -61,7 +59,6 @@ const getById = async (id: string) => {
   return zone;
 };
 
-/** The whole grid as a tree. Expensive (4 nested levels) so it is cached for 10 minutes. */
 const getHierarchy = () =>
   remember(`${GRID_CACHE_PREFIX}hierarchy`, 600, () =>
     prisma.zone.findMany({

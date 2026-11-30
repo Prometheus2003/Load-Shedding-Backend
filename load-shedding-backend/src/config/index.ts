@@ -1,7 +1,5 @@
 import "dotenv/config";
 
-// One typed object for every environment value. The rest of the code imports `config`
-// and never touches process.env directly, so a missing variable is easy to find.
 const env = (key: string, fallback = "") => process.env[key] ?? fallback;
 
 export const config = {
@@ -34,7 +32,7 @@ export const config = {
   stripe: {
     secret_key: env("STRIPE_SECRET_KEY"),
     webhook_secret: env("STRIPE_WEBHOOK_SECRET"),
-    // Lowercase ISO currency code supported by Stripe Checkout (e.g. "bdt" or "usd")
+
     currency: env("STRIPE_CURRENCY", "bdt").toLowerCase(),
   },
 

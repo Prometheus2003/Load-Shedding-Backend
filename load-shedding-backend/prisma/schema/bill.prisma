@@ -1,7 +1,6 @@
 model Bill {
   id            String     @id @default(uuid())
   customerId    String
-  // Format: YYYY-MM
   billingMonth  String
   unitsConsumed Int
   ratePerUnit   Decimal    @db.Decimal(10, 2)
@@ -17,7 +16,6 @@ model Bill {
   customer Customer @relation(fields: [customerId], references: [id])
   payment  Payment?
 
-  // One bill per customer per month
   @@unique([customerId, billingMonth])
   @@index([status, dueDate])
   @@map("bills")

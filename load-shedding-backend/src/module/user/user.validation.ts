@@ -6,7 +6,7 @@ const updateMe = z
   .object({
     name: z.string().trim().min(2).max(80).optional(),
     phone: phone.optional(),
-    // Only applied for customers
+
     address: z.string().trim().min(5).max(200).optional(),
   })
   .strict();

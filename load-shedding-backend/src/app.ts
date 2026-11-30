@@ -11,26 +11,22 @@ import router from "./routes/index.js";
 
 const app: Application = express();
 
-// Behind Vercel/Render's proxy: trust X-Forwarded-For so rate limiting sees the real client IP
 app.set("trust proxy", 1);
 
-// ---- Security middleware ----
-app.use(helmet()); // sets safe HTTP headers (no sniffing, no clickjacking, HSTS…)
+app.use(helmet());
 app.use(
   cors({
     origin: config.client_url.split(",").map((o) => o.trim()),
-    credentials: true, // allow cookies to be sent cross-origin
+    credentials: true,
   }),
 );
 
-// ---- Stripe webhook (MUST be mounted BEFORE express.json so Stripe gets raw bytes for signature check) ----
 app.post(
   "/api/v1/payments/webhook",
   express.raw({ type: "application/json" }),
   PaymentController.handleWebhook,
 );
 
-// ---- Body parsers ----
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -46,7 +42,6 @@ app.get("/", (_req, res) => {
 
 app.use("/api/v1", apiLimiter, router);
 
-// ---- Must be last ----
 app.use(notFound);
 app.use(globalErrorHandler);
 

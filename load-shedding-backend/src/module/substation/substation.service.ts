@@ -18,10 +18,6 @@ const assertZone = async (zoneId: string) => {
   if (!zone) throw new AppError(httpStatus.NOT_FOUND, "Zone not found");
 };
 
-/**
- * A substation can't promise more power to its feeders than it can supply.
- * Returns the sum of loadMw of its active feeders.
- */
 export const feederLoadOf = async (substationId: string, excludeFeederId?: string) => {
   const agg = await prisma.feeder.aggregate({
     where: {

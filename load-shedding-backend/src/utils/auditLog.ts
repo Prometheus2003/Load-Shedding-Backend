@@ -11,8 +11,4 @@ interface TAudit {
   metadata?: Prisma.InputJsonValue;
 }
 
-/**
- * Records "who did what". Pass the transaction client `tx` when calling inside
- * prisma.$transaction so the log is saved (or rolled back) together with the change itself.
- */
 export const writeAudit = (data: TAudit, db: Db = prisma) => db.auditLog.create({ data });

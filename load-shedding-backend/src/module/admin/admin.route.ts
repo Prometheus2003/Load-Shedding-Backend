@@ -6,7 +6,6 @@ import { AdminValidation as V } from "./admin.validation.js";
 
 const router = Router();
 
-// Every route in this file is admin-only, so apply the guard once for the whole router
 router.use(auth("ADMIN"));
 
 router.get("/dashboard-stats", AdminController.getDashboardStats);

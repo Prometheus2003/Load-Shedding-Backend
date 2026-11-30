@@ -5,7 +5,6 @@ model LoadSheddingSchedule {
   endTime     DateTime
   reason      String
   status      ScheduleStatus @default(SCHEDULED)
-  // true when created by the automatic generator instead of by hand
   isGenerated Boolean        @default(false)
   createdById String
   isDeleted   Boolean        @default(false)
@@ -16,7 +15,6 @@ model LoadSheddingSchedule {
   feeder    Feeder @relation(fields: [feederId], references: [id])
   createdBy User   @relation(fields: [createdById], references: [id])
 
-  // Conflict detection looks schedules up by feeder + time window
   @@index([feederId, startTime, endTime])
   @@index([status, startTime])
   @@map("load_shedding_schedules")

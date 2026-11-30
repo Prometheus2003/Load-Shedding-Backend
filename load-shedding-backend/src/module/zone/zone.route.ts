@@ -6,9 +6,8 @@ import { ZoneValidation as V } from "./zone.validation.js";
 
 const router = Router();
 
-// Public read: anyone (even before registering) can browse the grid to pick their area
 router.get("/", ZoneController.getAll);
-router.get("/hierarchy", ZoneController.getHierarchy); // must be before "/:id"
+router.get("/hierarchy", ZoneController.getHierarchy);
 router.get("/:id", ZoneController.getById);
 
 router.post("/", auth("ADMIN"), validateRequest(V.create), ZoneController.create);

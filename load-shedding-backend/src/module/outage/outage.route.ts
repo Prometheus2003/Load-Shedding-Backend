@@ -7,7 +7,6 @@ import { OutageValidation as V } from "./outage.validation.js";
 
 const router = Router();
 
-// multipart/form-data: optional file "image" + text field "data" = JSON string of the body
 router.post(
   "/",
   auth("CUSTOMER"),
@@ -16,7 +15,6 @@ router.post(
   OutageController.create,
 );
 
-// Same URL for all 3 roles — the service scopes the results to the caller
 router.get("/", auth(), OutageController.getAll);
 router.get("/:id", auth(), OutageController.getById);
 

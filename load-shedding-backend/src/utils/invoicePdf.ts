@@ -1,6 +1,6 @@
 import PDFDocument from "pdfkit";
 
-export interface TInvoiceData {
+interface TInvoiceData {
   customerName: string;
   customerEmail: string;
   meterNumber: string;
@@ -16,11 +16,6 @@ export interface TInvoiceData {
   paidAt: Date;
 }
 
-/**
- * Builds the payment receipt as a PDF in memory:
- * PDFKit emits "data" chunks; we collect them and resolve one Buffer on "end".
- * No file is written to disk, which matters on serverless hosts.
- */
 export const buildInvoicePdf = (d: TInvoiceData) =>
   new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({ margin: 50 });

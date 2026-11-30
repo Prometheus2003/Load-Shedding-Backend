@@ -14,12 +14,6 @@ const sign = (payload: TJwtPayload, secret: string, expiresIn: string) =>
 const verify = (token: string, secret: string) =>
   jwt.verify(token, secret) as JwtPayload & TJwtPayload;
 
-/**
- * Two tokens:
- * - access token: short-lived, sent on every request as `Authorization: Bearer <token>`
- * - refresh token: long-lived, only used to get a new access token
- * If an access token leaks it stops working soon; the refresh token is kept in an httpOnly cookie.
- */
 export const jwtUtils = {
   createAccessToken: (payload: TJwtPayload) =>
     sign(payload, config.jwt.access_secret, config.jwt.access_expires_in),

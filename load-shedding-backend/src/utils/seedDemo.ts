@@ -1,12 +1,3 @@
-/**
- * Demo data for evaluation: `npm run db:seed` (runs via prisma.config.ts → migrations.seed).
- * Idempotent: every record is upserted by a unique key, so running it twice is safe.
- *
- * Logins created:
- *   ADMIN       admin@loadshedding.com       / Admin@12345   (from SUPER_ADMIN_* env)
- *   TECHNICIAN  technician@loadshedding.com  / Tech@12345
- *   CUSTOMER    customer@loadshedding.com    / Customer@123
- */
 import bcrypt from "bcryptjs";
 import { config } from "../config/index.js";
 import type { FeederPriority } from "../generated/prisma/enums.js";
@@ -112,7 +103,6 @@ const main = async () => {
   await seedSuperAdmin();
   const admin = await prisma.user.findUniqueOrThrow({ where: { email: config.super_admin.email } });
 
-  // ---- grid
   const areaIds: Record<string, string> = {};
   const zoneIds: Record<string, string> = {};
   for (const { zone, substations } of grid) {
@@ -142,7 +132,6 @@ const main = async () => {
     }
   }
 
-  // ---- technicians
   const technicians = [
     {
       name: "Karim Mia",
@@ -178,7 +167,6 @@ const main = async () => {
     });
   }
 
-  // ---- customers
   const customers = [
     {
       name: "Rahim Uddin",

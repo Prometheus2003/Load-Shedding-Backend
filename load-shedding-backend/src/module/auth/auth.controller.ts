@@ -5,8 +5,6 @@ import { catchAsync } from "../../utils/catchAsync.js";
 import { sendResponse } from "../../utils/sendResponse.js";
 import { AuthServices } from "./auth.service.js";
 
-// Controllers stay thin: read the request → call the service → send the response.
-
 const register = catchAsync(async (req, res) => {
   const result = await AuthServices.register(req.body);
   sendResponse(res, {
@@ -34,7 +32,6 @@ const login = catchAsync(async (req, res) => {
 });
 
 const refreshToken = catchAsync(async (req, res) => {
-  // Accept the token from the httpOnly cookie (browsers) or the body (Postman / mobile)
   const result = await AuthServices.refreshToken(
     req.cookies?.refreshToken ?? req.body?.refreshToken,
   );

@@ -3,7 +3,6 @@ import ejs from "ejs";
 import nodemailer, { type Transporter } from "nodemailer";
 import { config } from "../config/index.js";
 
-// Resolved from the project root so it works both in dev (src/) and in the bundled build (dist/)
 const templatesDir = path.join(process.cwd(), "src", "templates");
 
 let transporter: Transporter | null = null;
@@ -23,7 +22,6 @@ export const connectMailer = async () => {
   console.log("✅ Mailer ready");
 };
 
-/** Renders `src/templates/<template>.ejs` with `data` and sends it. */
 export const sendEmail = async (
   to: string,
   subject: string,

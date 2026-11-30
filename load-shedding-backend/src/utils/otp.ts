@@ -4,7 +4,7 @@ import { sendEmail } from "../lib/mailer.js";
 import { cache } from "../lib/redis.js";
 import { AppError } from "./AppError.js";
 
-export type OtpPurpose = "email-verification" | "password-reset";
+type OtpPurpose = "email-verification" | "password-reset";
 
 const OTP_TTL_SECONDS = 5 * 60;
 const MAX_ATTEMPTS = 5;

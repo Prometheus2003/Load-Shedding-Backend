@@ -2,7 +2,6 @@ import bcrypt from "bcryptjs";
 import { config } from "../config/index.js";
 import { prisma } from "../lib/prisma.js";
 
-/** Makes sure the demo admin account exists. Safe to run on every boot (idempotent). */
 export const seedSuperAdmin = async () => {
   const exists = await prisma.user.findUnique({ where: { email: config.super_admin.email } });
   if (exists) return;

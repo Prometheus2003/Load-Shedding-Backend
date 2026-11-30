@@ -20,7 +20,6 @@ enum ConnectionType {
   INDUSTRIAL
 }
 
-// CRITICAL feeders (hospitals, water pumps) are never load-shed.
 enum FeederPriority {
   CRITICAL
   HIGH

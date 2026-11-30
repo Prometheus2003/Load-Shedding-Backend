@@ -6,7 +6,6 @@ const create = z.object({
   severity: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).optional(),
 });
 
-// technicianId omitted → auto-assign the least busy available technician in the zone
 const assign = z.object({ technicianId: z.uuid("Invalid technician id").optional() });
 
 const updateStatus = z

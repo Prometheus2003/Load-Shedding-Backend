@@ -9,7 +9,6 @@ cloudinary.config({
   api_secret: config.cloudinary.api_secret,
 });
 
-/** Uploads an in-memory file buffer (from multer) and returns its public https URL. */
 export const uploadToCloudinary = (file: Express.Multer.File, folder: string) => {
   if (!config.cloudinary.cloud_name) {
     throw new AppError(httpStatus.SERVICE_UNAVAILABLE, "File upload is not configured");

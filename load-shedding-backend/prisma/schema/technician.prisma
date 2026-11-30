@@ -1,4 +1,3 @@
-// Role profile for TECHNICIAN users (1:1 with User). A technician works inside one zone.
 model Technician {
   id          String    @id @default(uuid())
   userId      String    @unique

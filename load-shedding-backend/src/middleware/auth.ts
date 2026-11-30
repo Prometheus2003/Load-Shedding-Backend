@@ -5,14 +5,6 @@ import { prisma } from "../lib/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { jwtUtils } from "../utils/jwtUtils.js";
 
-/**
- * auth()                 → any logged-in user
- * auth("ADMIN")          → admins only
- * auth("ADMIN","TECHNICIAN") → either role
- *
- * Steps: read token → verify signature/expiry → check role → re-load user from DB
- * (so a user blocked *after* login is rejected immediately) → attach req.user.
- */
 export const auth =
   (...roles: UserRole[]) =>
   async (req: Request, _res: Response, next: NextFunction) => {
@@ -32,7 +24,6 @@ export const auth =
       if (user.status === "BLOCKED")
         throw new AppError(httpStatus.FORBIDDEN, "Your account is blocked");
 
-      // Use the role from the DB, not the token: an admin may have changed it since login
       if (roles.length && !roles.includes(user.role)) {
         throw new AppError(
           httpStatus.FORBIDDEN,

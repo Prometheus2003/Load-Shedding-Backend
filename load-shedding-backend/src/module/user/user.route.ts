@@ -9,7 +9,6 @@ const router = Router();
 
 router.get("/me", auth(), UserController.getMe);
 
-// multipart/form-data: optional file field "avatar" + optional text field "data" (JSON string)
 router.patch(
   "/me",
   auth(),

@@ -6,9 +6,8 @@ import { ScheduleValidation as V } from "./schedule.validation.js";
 
 const router = Router();
 
-// Fixed paths first, then "/:id" — otherwise Express would treat "my-area" as an id
 router.get("/my-area", auth("CUSTOMER"), ScheduleController.getMyArea);
-router.get("/area/:areaId", ScheduleController.getByArea); // public lookup
+router.get("/area/:areaId", ScheduleController.getByArea);
 router.post("/generate", auth("ADMIN"), validateRequest(V.generate), ScheduleController.generate);
 
 router.get("/", auth("ADMIN", "TECHNICIAN"), ScheduleController.getAll);

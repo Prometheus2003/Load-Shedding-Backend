@@ -22,7 +22,6 @@ type TActor = { userId: string; role: UserRole };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Energy charge + 5 % VAT. Returns a line-by-line breakdown so the customer can see the maths. */
 export const calculateBill = (units: number, type: ConnectionType) => {
   const lines: { slab: string; units: number; rate: number; amount: number }[] = [];
 
@@ -522,6 +521,5 @@ export const BillServices = {
   payBill,
   paymentSuccess,
   paymentCancel,
-  sendReceipt,
   syncOverdueBills,
 };

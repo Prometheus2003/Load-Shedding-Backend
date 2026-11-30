@@ -1,4 +1,3 @@
-// Distribution zone: top of the grid hierarchy Zone -> Substation -> Feeder -> Area
 model Zone {
   id          String    @id @default(uuid())
   name        String    @unique

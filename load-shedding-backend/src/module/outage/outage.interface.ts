@@ -5,14 +5,6 @@ import type { OutageValidation } from "./outage.validation.js";
 export type TCreateOutage = z.infer<typeof OutageValidation.create>;
 export type TUpdateOutageStatus = z.infer<typeof OutageValidation.updateStatus>;
 
-/**
- * The outage state machine. A status may only move to the statuses listed for it.
- *
- *   REPORTED ──assign──▶ ASSIGNED ──start──▶ IN_PROGRESS ──resolve──▶ RESOLVED
- *      │                    │  ▲ (re-assign)
- *      ├──reject──▶ REJECTED │
- *      └──cancel──▶ CANCELLED ◀┘
- */
 export const OUTAGE_TRANSITIONS: Record<OutageStatus, OutageStatus[]> = {
   REPORTED: ["ASSIGNED", "CANCELLED", "REJECTED"],
   ASSIGNED: ["ASSIGNED", "IN_PROGRESS", "CANCELLED"],

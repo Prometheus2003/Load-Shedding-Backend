@@ -1,11 +1,6 @@
 import httpStatus from "http-status";
 import { AppError } from "./AppError.js";
 
-/**
- * Turns `?page=2&limit=10&sortBy=createdAt&sortOrder=asc` into Prisma's skip/take/orderBy.
- * `allowedSortFields` is a whitelist so a client can't sort by a column we never indexed
- * (or crash Prisma with an unknown field).
- */
 export const getPagination = (
   query: Record<string, unknown>,
   allowedSortFields: string[] = ["createdAt"],
@@ -35,7 +30,6 @@ export const buildMeta = (page: number, limit: number, total: number) => ({
   totalPages: Math.ceil(total / limit),
 });
 
-/** Copies only the whitelisted keys that are actually present in the query string. */
 export const pick = <K extends string>(query: Record<string, unknown>, keys: readonly K[]) => {
   const out: Partial<Record<K, string>> = {};
   for (const key of keys) {
@@ -45,14 +39,12 @@ export const pick = <K extends string>(query: Record<string, unknown>, keys: rea
   return out;
 };
 
-/** Returns a trimmed non-empty string query value, or undefined if missing/blank. */
 export const queryString = (value: unknown): string | undefined => {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
 };
 
-/** Validates an enum query param (e.g. ?status=ACTIVE), throwing 400 if invalid. */
 export const queryEnum = <T extends string>(
   value: unknown,
   allowed: readonly T[],

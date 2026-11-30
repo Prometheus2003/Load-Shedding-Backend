@@ -33,10 +33,6 @@ const payBill = catchAsync(async (req, res) => {
   });
 });
 
-/**
- * Stripe redirects the customer's browser here after successful checkout.
- * If a separate frontend exists (CLIENT_URL !== BACKEND_URL), redirect there; otherwise return JSON.
- */
 const paymentSuccess = catchAsync(async (req, res) => {
   const sessionId = typeof req.query.session_id === "string" ? req.query.session_id : undefined;
   const { redirectUrl, ...result } = await BillServices.paymentSuccess(sessionId);

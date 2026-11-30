@@ -13,9 +13,6 @@ import type { TRefundPayload } from "./payment.interface.js";
 
 type TActor = { userId: string; role: UserRole };
 
-// Checkout initiation lives in the bill module (POST /bills/:id/pay).
-// This module handles signed Stripe webhooks, reading payments, manual re-verification, and refunds.
-
 const include = {
   bill: { select: { id: true, billingMonth: true, unitsConsumed: true, status: true } },
   user: { select: { id: true, name: true, email: true } },
@@ -64,7 +61,7 @@ const getAllPayments = (query: Record<string, unknown>) => list({}, query);
 const findScoped = async (actor: TActor, paymentId: string) => {
   const payment = await prisma.payment.findFirst({
     where: { id: paymentId, ...(actor.role === "ADMIN" ? {} : { userId: actor.userId }) },
-    // Raw Stripe payloads are for admins only
+
     omit: actor.role === "ADMIN" ? undefined : { gatewayResponse: true },
     include,
   });
@@ -74,10 +71,6 @@ const findScoped = async (actor: TActor, paymentId: string) => {
 
 const getSinglePayment = (actor: TActor, paymentId: string) => findScoped(actor, paymentId);
 
-/**
- * Signed Stripe webhook handler (mounted before express.json in app.ts with express.raw()).
- * Verifies the cryptographic signature with STRIPE_WEBHOOK_SECRET so forged requests get 400.
- */
 const handleWebhook = async (rawBody: Buffer, signature?: string) => {
   if (!config.stripe.webhook_secret) {
     throw new AppError(httpStatus.SERVICE_UNAVAILABLE, "Stripe webhook secret is not configured");

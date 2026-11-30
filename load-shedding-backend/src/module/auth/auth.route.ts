@@ -37,7 +37,6 @@ router.post(
   AuthController.resetPassword,
 );
 
-// Google (GCP) OAuth: browser flow + id-token flow for SPAs/mobile apps
 router.get("/google", AuthController.googleRedirect);
 router.get("/google/callback", AuthController.googleCallback);
 router.post("/google", authLimiter, validateRequest(V.googleIdToken), AuthController.googleIdToken);

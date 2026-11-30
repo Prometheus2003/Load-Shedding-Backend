@@ -28,7 +28,6 @@ model OutageReport {
   @@map("outage_reports")
 }
 
-// Restoration tracking: one row per status change
 model OutageStatusHistory {
   id          String        @id @default(uuid())
   outageId    String

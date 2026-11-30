@@ -1,4 +1,3 @@
-// Who did what to which record. Written for critical actions (status changes, blocks, payments).
 model AuditLog {
   id        String   @id @default(uuid())
   actorId   String?

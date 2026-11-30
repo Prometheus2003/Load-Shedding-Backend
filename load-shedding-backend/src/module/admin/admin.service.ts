@@ -18,8 +18,6 @@ import { ScheduleServices } from "../schedule/schedule.service.js";
 import { userPublicSelect } from "../user/user.service.js";
 import type { TCreateTechnician, TUpdateUserStatus } from "./admin.interface.js";
 
-// ------------------------------------------------------------------ users
-
 const getUsers = async (query: Record<string, unknown>) => {
   const { page, limit, skip, orderBy } = getPagination(query, ["createdAt", "name", "email"]);
 
@@ -103,7 +101,7 @@ const updateUserStatus = async (actorId: string, id: string, payload: TUpdateUse
       data: { status: payload.status },
       select: userPublicSelect,
     });
-    // A blocked technician must not receive new jobs
+
     if (user.role === "TECHNICIAN" && payload.status === "BLOCKED") {
       await tx.technician.updateMany({ where: { userId: id }, data: { isAvailable: false } });
     }
@@ -146,7 +144,6 @@ const softDeleteUser = async (actorId: string, id: string) => {
   });
 };
 
-/** Admins create technician accounts (technicians can't self-register). */
 const createTechnician = async (actorId: string, payload: TCreateTechnician) => {
   const { employeeId, zoneId, password, ...userData } = payload;
   const zone = await prisma.zone.findFirst({ where: { id: zoneId, isDeleted: false } });
@@ -177,7 +174,6 @@ const createTechnician = async (actorId: string, payload: TCreateTechnician) => 
 
 // ------------------------------------------------------------------ stats & logs
 
-/** One dashboard call = many aggregate queries in parallel, cached for 60 s. */
 const getDashboardStats = () =>
   remember("admin:dashboard", 60, async () => {
     await Promise.all([ScheduleServices.syncStatuses(), BillServices.syncOverdueBills()]);
@@ -229,7 +225,7 @@ const getDashboardStats = () =>
         _sum: { amount: true },
       }),
       prisma.payment.aggregate({ where: { status: "PAID" }, _sum: { amount: true }, _count: true }),
-      // Raw SQL where Prisma's API can't express it: average minutes from report to resolution
+
       prisma.$queryRaw<{ avg_minutes: number | null }[]>`
         SELECT AVG(EXTRACT(EPOCH FROM ("resolvedAt" - "createdAt")) / 60)::float AS avg_minutes
         FROM outage_reports WHERE status = 'RESOLVED' AND "isDeleted" = false`,

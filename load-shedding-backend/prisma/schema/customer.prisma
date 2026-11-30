@@ -1,4 +1,3 @@
-// Role profile for CUSTOMER users (1:1 with User)
 model Customer {
   id             String         @id @default(uuid())
   userId         String         @unique

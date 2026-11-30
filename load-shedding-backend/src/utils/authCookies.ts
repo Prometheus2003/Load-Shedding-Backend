@@ -3,8 +3,6 @@ import { config } from "../config/index.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// httpOnly: JavaScript in the browser can't read the cookie (protects against XSS token theft).
-// In production the API and a frontend are on different domains → needs secure + sameSite "none".
 const base: CookieOptions = {
   httpOnly: true,
   secure: config.is_production,

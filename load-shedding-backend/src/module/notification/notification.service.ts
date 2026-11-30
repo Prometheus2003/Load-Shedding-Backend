@@ -24,7 +24,6 @@ const getMine = async (userId: string, query: Record<string, unknown>) => {
 };
 
 const markRead = async (userId: string, id: string) => {
-  // userId in the where clause = a user can only touch their own notifications
   const { count } = await prisma.notification.updateMany({
     where: { id, userId },
     data: { isRead: true },

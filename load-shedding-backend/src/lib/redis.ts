@@ -1,18 +1,12 @@
 import { createClient } from "redis";
 import { config } from "../config/index.js";
 
-/**
- * A tiny key/value interface used for OTPs and caching.
- * - With REDIS_URL set: a real Redis client (use Upstash/Redis Cloud in production).
- * - Without it (local dev): an in-memory Map with expiry, so the app runs with zero setup.
- * Code elsewhere only calls `cache.get/set/del/delByPrefix`, so it never knows which one it got.
- */
 interface CacheStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSeconds?: number): Promise<void>;
   del(key: string): Promise<void>;
   delByPrefix(prefix: string): Promise<void>;
-  /** Seconds until the key expires, like Redis TTL: -2 = missing, -1 = no expiry. */
+
   ttl(key: string): Promise<number>;
 }
 
@@ -65,7 +59,6 @@ class RedisStore implements CacheStore {
   }
 
   async delByPrefix(prefix: string) {
-    // SCAN instead of KEYS so we never block Redis on a big keyspace
     for await (const keys of this.client.scanIterator({ MATCH: `${prefix}*`, COUNT: 100 })) {
       if (keys.length) await this.client.del(keys);
     }

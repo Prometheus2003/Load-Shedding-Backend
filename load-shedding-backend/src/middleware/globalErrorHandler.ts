@@ -9,12 +9,10 @@ import { AppError } from "../utils/AppError.js";
 
 type TErrorItem = { path: string; message: string };
 
-/** Unique-violation fields live in different places depending on the Prisma engine/adapter. */
 const uniqueFields = (err: Prisma.PrismaClientKnownRequestError): string => {
   const meta = err.meta as Record<string, unknown> | undefined;
   if (Array.isArray(meta?.target)) return meta.target.join(", ");
   if (typeof meta?.target === "string") return meta.target;
-  // Prisma 7 + driver adapter: { driverAdapterError: { cause: { table, constraint: { index | fields } } } }
   const cause = (
     meta?.driverAdapterError as {
       cause?: { table?: string; constraint?: { fields?: string[]; index?: string } };
@@ -23,17 +21,12 @@ const uniqueFields = (err: Prisma.PrismaClientKnownRequestError): string => {
   if (cause?.constraint?.fields?.length) return cause.constraint.fields.join(", ");
   const index = cause?.constraint?.index;
   if (index) {
-    // "zones_name_key" -> "name", "bills_customerId_billingMonth_key" -> "customerId + billingMonth"
     const withoutTable = cause.table ? index.replace(`${cause.table}_`, "") : index;
     return withoutTable.replace(/_key$/, "").replaceAll("_", " + ");
   }
   return "value";
 };
 
-/**
- * The ONE place errors become HTTP responses. Every error has the same shape:
- * { success: false, statusCode, message, errors: [{ path, message }] }
- */
 export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   let statusCode: number = httpStatus.INTERNAL_SERVER_ERROR;
   let message = "Something went wrong";
@@ -90,7 +83,7 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     statusCode,
     message,
     errors,
-    // Stack traces only for unexpected (5xx) errors, and never in production
+
     ...(!config.is_production && statusCode >= 500 && err instanceof Error
       ? { stack: err.stack }
       : {}),

@@ -14,7 +14,6 @@ const findActive = async (id: string) => {
   return feeder;
 };
 
-/** Business rule: total feeder load on a substation must fit inside its capacity. */
 const assertCapacity = async (substationId: string, loadMw: number, excludeFeederId?: string) => {
   const substation = await prisma.substation.findFirst({
     where: { id: substationId, isDeleted: false },

@@ -1,6 +1,6 @@
 import type { Response } from "express";
 
-export interface TMeta {
+interface TMeta {
   page: number;
   limit: number;
   total: number;
@@ -14,7 +14,6 @@ interface TResponse<T> {
   meta?: TMeta;
 }
 
-/** Every successful response has the same shape: { success, statusCode, message, data, meta } */
 export const sendResponse = <T>(res: Response, payload: TResponse<T>) => {
   res.status(payload.statusCode).json({
     success: true,

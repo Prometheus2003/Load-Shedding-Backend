@@ -5,7 +5,6 @@ const MAX_HOURS = 4;
 const startTime = z.coerce.date("startTime must be an ISO date-time");
 const endTime = z.coerce.date("endTime must be an ISO date-time");
 
-/** Cross-field rules shared by create + reschedule (superRefine can add several issues). */
 const checkWindow = (d: { startTime: Date; endTime: Date }, ctx: z.RefinementCtx) => {
   if (d.startTime.getTime() <= Date.now()) {
     ctx.addIssue({

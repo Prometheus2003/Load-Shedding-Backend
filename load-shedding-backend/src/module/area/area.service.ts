@@ -27,7 +27,6 @@ const create = async (actorId: string, payload: TCreateArea) => {
   return area;
 };
 
-/** Public + hit on every registration form → cached per unique query string for 5 minutes. */
 const getAll = (query: Record<string, unknown>) => {
   const normalized = pick(query, [
     "page",

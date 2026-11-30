@@ -2,7 +2,6 @@ model Feeder {
   id           String         @id @default(uuid())
   name         String
   code         String         @unique
-  // Typical load this feeder draws; the schedule generator sheds feeders until the deficit is covered
   loadMw       Float
   priority     FeederPriority @default(NORMAL)
   substationId String

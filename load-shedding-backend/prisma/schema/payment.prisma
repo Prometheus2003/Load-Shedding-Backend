@@ -1,4 +1,3 @@
-// One payment per bill (1:1). Retrying after a failed/cancelled attempt reuses this row.
 model Payment {
   id String @id @default(uuid())
 
@@ -8,16 +7,13 @@ model Payment {
   currency String  @default("bdt")
 
   paymentGateway        String @default("stripe")
-  // Bill id used as our merchant invoice reference / Stripe client_reference_id
   merchantInvoiceNumber String @unique
 
   stripeSessionId       String?   @unique
   stripePaymentIntentId String?
-  // Customer email sent to Stripe Checkout
   payerReference        String?
   paidAt                DateTime?
 
-  // Raw Stripe session / webhook / refund payload, kept for disputes and debugging
   gatewayResponse Json?
 
   refundId     String?

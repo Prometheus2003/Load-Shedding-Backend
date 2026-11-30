@@ -3,10 +3,6 @@ import type { BillValidation } from "./bill.validation.js";
 
 export type TCreateBill = z.infer<typeof BillValidation.create>;
 
-/**
- * Residential tariff is progressive (like income tax): each slab's units are charged at that slab's rate.
- * Rates in BDT per kWh, modelled on the Bangladesh residential tariff.
- */
 export const RESIDENTIAL_SLABS = [
   { upTo: 75, rate: 5.26 },
   { upTo: 200, rate: 7.2 },

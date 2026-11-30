@@ -6,7 +6,6 @@ import { AreaValidation as V } from "./area.validation.js";
 
 const router = Router();
 
-// Public: customers pick their area when registering
 router.get("/", AreaController.getAll);
 router.get("/:id", AreaController.getById);
 
