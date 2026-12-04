@@ -217,8 +217,17 @@ export const isSessionPaidFor = (payment: Payment, session: Stripe.Checkout.Sess
     session.metadata?.billId === payment.billId) &&
   session.amount_total === Math.round(Number(payment.amount) * 100);
 
-const resultUrl = (status: string, billId: string) =>
-  `${config.client_url.replace(/\/+$/, "")}/dashboard/bills?status=${status}&billId=${billId}`;
+/**
+ * Where Stripe's return lands the customer on the FRONTEND (B7A7):
+ *   paid / pending → /payment/success (the page polls until the bill reads PAID)
+ *   cancelled      → /payment/cancel
+ * CLIENT_URL may list several origins for CORS; the first one is the main frontend.
+ */
+const resultUrl = (status: string, billId: string) => {
+  const client = config.client_url.split(",")[0].trim().replace(/\/+$/, "");
+  const page = status === "cancelled" ? "cancel" : "success";
+  return `${client}/payment/${page}?status=${status}&billId=${billId}`;
+};
 
 /**
  * Step 1 — the customer asks to pay a bill.
