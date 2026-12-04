@@ -75,7 +75,7 @@ src/
 ├── templates/                 # EJS emails
 └── utils/                     # AppError, catchAsync, sendResponse, jwtUtils, pagination, audit, seed…
 prisma/schema/*.prisma         # one file per model + enums.prisma
-api/index.ts                   # Vercel serverless entry
+tsup.config.ts / vercel.json   # tsup ESM/CJS bundle (dist/server.js) + Vercel serverless & cron
 ```
 
 ## Database (14 tables)
@@ -265,7 +265,7 @@ Implemented with Stripe Checkout Sessions, signed webhooks, verify-on-return, re
    `DATABASE_URL=<prod url> npx prisma migrate deploy && DATABASE_URL=<prod url> npm run db:seed`
 2. Import the GitHub repo in Vercel, set **Root Directory = `load-shedding-backend`**.
 3. Add every variable from `.env.example` (with `NODE_ENV=production`, `BACKEND_URL=https://<project>.vercel.app`).
-4. Deploy. `vercel.json` routes every request to `api/index.ts` (the Express app).
+4. Run `bun run build && vercel --prod`. `vercel.json` serves the `tsup` bundle at `dist/server.js` via `@vercel/node` and runs scheduled syncs via Vercel Cron (`/api/v1/cron/sync`).
 
 > On Vercel there is no long-running process, so `node-cron` doesn't run; schedule statuses (`syncStatuses`) and overdue bills (`syncOverdueBills`) are also synced on reads and dashboard queries, so the API stays accurate.
 
