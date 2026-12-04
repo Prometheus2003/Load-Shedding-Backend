@@ -47,7 +47,8 @@ const getUsers = async (query: Record<string, unknown>) => {
       orderBy,
       select: {
         ...userPublicSelect,
-        customer: { select: { meterNumber: true, area: { select: { name: true } } } },
+        // id is needed by the frontend's "Issue bill" form (customerId)
+        customer: { select: { id: true, meterNumber: true, area: { select: { name: true } } } },
         technician: {
           select: {
             id: true,
