@@ -49,4 +49,6 @@ export const config = {
     pass: env("SMTP_PASS"),
     from: env("SMTP_FROM", "Load Shedding <no-reply@loadshedding.com>"),
   },
+
+  cron_secret: env("CRON_SECRET"),
 };
