@@ -3,6 +3,7 @@ import cors from "cors";
 import express, { type Application } from "express";
 import helmet from "helmet";
 import { config } from "./config/index.js";
+import { initServices } from "./lib/bootstrap.js";
 import { globalErrorHandler } from "./middleware/globalErrorHandler.js";
 import { notFound } from "./middleware/notFound.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
@@ -12,6 +13,13 @@ import router from "./routes/index.js";
 const app: Application = express();
 
 app.set("trust proxy", 1);
+
+// Serverless (Vercel): connect Redis/mailer and seed the admin on the first request of a cold start
+if (process.env.VERCEL) {
+  app.use((_req, _res, next) => {
+    initServices().then(() => next(), next);
+  });
+}
 
 app.use(helmet());
 app.use(

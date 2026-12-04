@@ -1,20 +1,16 @@
 import type { Server } from "node:http";
 import app from "./app.js";
 import { config } from "./config/index.js";
+import { initServices } from "./lib/bootstrap.js";
 import { startCronJobs } from "./lib/cron.js";
-import { connectMailer } from "./lib/mailer.js";
 import { prisma } from "./lib/prisma.js";
-import { connectRedis } from "./lib/redis.js";
-import { seedSuperAdmin } from "./utils/seed.js";
 
 let server: Server;
 
+/** Long-running mode (local dev, Render, a VPS): connect everything, start cron, listen. */
 const bootstrap = async () => {
-  await prisma.$connect();
-  console.log("✅ Database connected");
-  await connectRedis();
-  await connectMailer().catch((e) => console.error("Mailer not ready:", e.message));
-  await seedSuperAdmin();
+  await initServices();
+  console.log("✅ Database, Redis and mailer ready");
   await startCronJobs();
 
   server = app.listen(config.port, () => {
@@ -22,7 +18,6 @@ const bootstrap = async () => {
   });
 };
 
-// Close the HTTP server and DB pool cleanly instead of dropping in-flight requests
 const shutdown = async (reason: string, err?: unknown, exitCode = 1) => {
   if (exitCode === 0) console.log(`🛑 ${reason}`);
   else console.error(`❌ ${reason}`, err ?? "");
@@ -31,9 +26,18 @@ const shutdown = async (reason: string, err?: unknown, exitCode = 1) => {
   process.exit(exitCode);
 };
 
-process.on("unhandledRejection", (err) => shutdown("Unhandled rejection", err, 1));
-process.on("uncaughtException", (err) => shutdown("Uncaught exception", err, 1));
-process.on("SIGTERM", () => shutdown("SIGTERM received", undefined, 0));
-process.on("SIGINT", () => shutdown("SIGINT received", undefined, 0));
+/*
+ * On Vercel this file is the serverless entry (vercel.json → dist/server.js): Vercel imports it
+ * and calls the exported Express app per request. No listen(), no process handlers, no node-cron
+ * (serverless instances sleep between requests) — scheduled work runs via Vercel Cron instead.
+ */
+if (!process.env.VERCEL) {
+  process.on("unhandledRejection", (err) => shutdown("Unhandled rejection", err, 1));
+  process.on("uncaughtException", (err) => shutdown("Uncaught exception", err, 1));
+  process.on("SIGTERM", () => shutdown("SIGTERM received", undefined, 0));
+  process.on("SIGINT", () => shutdown("SIGINT received", undefined, 0));
 
-bootstrap().catch((err) => shutdown("Failed to start", err));
+  bootstrap().catch((err) => shutdown("Failed to start", err));
+}
+
+export default app;

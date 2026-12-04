@@ -1,14 +1,25 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm install",
-  "buildCommand": "prisma generate",
-  "outputDirectory": "public",
-  "functions": {
-    "api/index.ts": {
-      "includeFiles": "{src/templates/**,node_modules/pdfkit/js/data/**}",
-      "maxDuration": 30
+  "version": 2,
+  "builds": [
+    {
+      "src": "dist/server.js",
+      "use": "@vercel/node",
+      "config": { "includeFiles": ["src/templates/**"] }
     }
-  },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api" }]
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "dist/server.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/v1/cron/sync",
+      "schedule": "0 0 * * *"
+    }
+  ],
+  "git": {
+    "deploymentEnabled": false
+  }
 }

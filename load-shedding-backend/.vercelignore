@@ -1,0 +1,9 @@
+# Files the Vercel CLI must NOT upload. dist/ is deliberately NOT listed: it is built locally
+# (bun run build) and served by vercel.json → builds → dist/server.js.
+node_modules
+.env
+.env.*
+!.env.example
+src/generated
+docs
+.vercel
