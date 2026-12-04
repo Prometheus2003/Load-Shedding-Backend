@@ -9,7 +9,7 @@ from customers and routes them to **technicians**, and lets customers **pay elec
 | | |
 |---|---|
 | **Live API** | `https://load-shedding-backend.vercel.app/api/v1` |
-| **API docs** | [`docs/postman_collection.json`](docs/postman_collection.json) — import into Postman *(publish it and paste the link here)* |
+| **API docs** | [Published Postman Docs](https://www.postman.com/samiulnihal47-9248352/load-shedding-api/documentation/1tu11dc/load-shedding-power-management-api) · [`docs/postman_collection.json`](docs/postman_collection.json) |
 | **How it was built** | [`docs/LEARNING_GUIDE.md`](docs/LEARNING_GUIDE.md) — step-by-step explanation of every design decision |
 
 ### Demo credentials (created by the seed)
@@ -277,7 +277,7 @@ Implemented with Stripe Checkout Sessions, signed webhooks, verify-on-return, re
 Project Name    : Load Shedding & Power Management
 Backend Repo    : https://github.com/Prometheus2003/Load-Shedding-Backend
 Live API        : https://load-shedding-backend.vercel.app
-API Docs        : https://documenter.getpostman.com/view/<id>
+API Docs        : https://www.postman.com/samiulnihal47-9248352/load-shedding-api/documentation/1tu11dc/load-shedding-power-management-api
 Demo Video      : https://drive.google.com/file/d/<id>/view
 Admin Email     : admin@loadshedding.com
 Admin Password  : Admin@12345
